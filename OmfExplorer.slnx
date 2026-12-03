@@ -1,0 +1,22 @@
+<Solution>
+  <Configurations>
+    <Platform Name="x64" />
+  </Configurations>
+  <Folder Name="/Solution Items/">
+    <File Path="CMakeLists.txt" />
+    <File Path="GEMINI.md" />
+    <File Path="LICENSE.txt" />
+    <File Path="README.md" />
+    <File Path="VS2026/win32.manifest" />
+  </Folder>
+  <Project Path="external/libomf/VS2026/LibOmf.vcxproj" Id="a4b7c2d1-8e3f-4b5a-9c1d-2e6f7a8b9c0d" />
+  <Project Path="VS2026/OmfExplorerCore.vcxproj" Id="b1e8c4f0-5a2d-4c9b-8e71-1a2b3c4d5e6f">
+    <BuildDependency Project="external/libomf/VS2026/LibOmf.vcxproj" />
+  </Project>
+  <Project Path="VS2026/OmfExplorer.vcxproj" Id="c2f9d5a1-6b3e-4d0c-9f82-2b3c4d5e6f70">
+    <BuildDependency Project="VS2026/OmfExplorerCore.vcxproj" />
+  </Project>
+  <Project Path="VS2026/OmfExplorerTests.vcxproj" Id="d3a0e6b2-7c4f-4e1d-a093-3c4d5e6f7081">
+    <BuildDependency Project="VS2026/OmfExplorerCore.vcxproj" />
+  </Project>
+</Solution>

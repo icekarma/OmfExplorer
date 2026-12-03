@@ -1,0 +1,251 @@
+#include "core/OmfTypes.h"
+
+#include <cstddef>
+#include <cstdint>
+
+#include <string>
+#include <variant>
+
+namespace OmfExplorer {
+
+    namespace {
+
+        void ExpandBlockRecursive(
+            Omf::OmfLidataRecord::IteratedDataBlock const& block,
+            std::size_t const                              maxBytes,
+            int const                                      depth,
+            ExpandedIteratedData&                          out
+        ) {
+            constexpr int kMaxDepth { 64 };
+            if ( out.truncated || ( depth > kMaxDepth ) ) {
+                out.truncated = true;
+                return;
+            }
+
+            for ( std::uint32_t r { }; r < block.repeatCount; ++r ) {
+                if ( std::holds_alternative<std::vector<std::byte>>( block.content ) ) {
+                    auto const& raw { std::get<std::vector<std::byte>>( block.content ) };
+                    if ( ( out.bytes.size( ) + raw.size( ) ) > maxBytes ) {
+                        std::size_t const remain { maxBytes - out.bytes.size( ) };
+                        out.bytes.insert( out.bytes.end( ), raw.begin( ), raw.begin( ) + static_cast<std::ptrdiff_t>( remain ) );
+                        out.truncated = true;
+                        return;
+                    }
+                    out.bytes.insert( out.bytes.end( ), raw.begin( ), raw.end( ) );
+                } else {
+                    auto const& nested { std::get<std::vector<Omf::OmfLidataRecord::IteratedDataBlock>>( block.content ) };
+                    for ( auto const& child : nested ) {
+                        ExpandBlockRecursive( child, maxBytes, depth + 1, out );
+                        if ( out.truncated ) {
+                            return;
+                        }
+                    }
+                }
+            }
+        }
+
+    } // anonymous namespace
+
+    std::string_view GetRecordTypeName( Omf::RecordType const type ) noexcept {
+        switch ( type ) {
+            case Omf::RecordType::Rheadr:      return "RHEADR";
+            case Omf::RecordType::Regint:      return "REGINT";
+            case Omf::RecordType::Redata:      return "REDATA";
+            case Omf::RecordType::Ridata:      return "RIDATA";
+            case Omf::RecordType::Ovldef:      return "OVLDEF";
+            case Omf::RecordType::Endrec:      return "ENDREC";
+            case Omf::RecordType::Blkdef:      return "BLKDEF";
+            case Omf::RecordType::Blkdef32:    return "BLKDEF32";
+            case Omf::RecordType::Blkend:      return "BLKEND";
+            case Omf::RecordType::Blkend32:    return "BLKEND32";
+            case Omf::RecordType::Debsym:      return "DEBSYM";
+            case Omf::RecordType::Theadr:      return "THEADR";
+            case Omf::RecordType::Lheadr:      return "LHEADR";
+            case Omf::RecordType::Pedata:      return "PEDATA";
+            case Omf::RecordType::Pidata:      return "PIDATA";
+            case Omf::RecordType::Coment:      return "COMENT";
+            case Omf::RecordType::Modend:      return "MODEND";
+            case Omf::RecordType::Modend32:    return "MODEND32";
+            case Omf::RecordType::Extdef:      return "EXTDEF";
+            case Omf::RecordType::Typdef:      return "TYPDEF";
+            case Omf::RecordType::Pubdef:      return "PUBDEF";
+            case Omf::RecordType::Pubdef32:    return "PUBDEF32";
+            case Omf::RecordType::Locsym:      return "LOCSYM";
+            case Omf::RecordType::Locsym32:    return "LOCSYM32";
+            case Omf::RecordType::Linnum:      return "LINNUM";
+            case Omf::RecordType::Linnum32:    return "LINNUM32";
+            case Omf::RecordType::Lnames:      return "LNAMES";
+            case Omf::RecordType::Segdef:      return "SEGDEF";
+            case Omf::RecordType::Segdef32:    return "SEGDEF32";
+            case Omf::RecordType::Grpdef:      return "GRPDEF";
+            case Omf::RecordType::Fixupp:      return "FIXUPP";
+            case Omf::RecordType::Fixupp32:    return "FIXUPP32";
+            case Omf::RecordType::Ledata:      return "LEDATA";
+            case Omf::RecordType::Ledata32:    return "LEDATA32";
+            case Omf::RecordType::Lidata:      return "LIDATA";
+            case Omf::RecordType::Lidata32:    return "LIDATA32";
+            case Omf::RecordType::Libhed:      return "LIBHED";
+            case Omf::RecordType::Libnam:      return "LIBNAM";
+            case Omf::RecordType::Libloc:      return "LIBLOC";
+            case Omf::RecordType::Libdic:      return "LIBDIC";
+            case Omf::RecordType::Comdef:      return "COMDEF";
+            case Omf::RecordType::Bakpat:      return "BAKPAT";
+            case Omf::RecordType::Bakpat32:    return "BAKPAT32";
+            case Omf::RecordType::Lextdef:     return "LEXTDEF";
+            case Omf::RecordType::Lextdef32:   return "LEXTDEF32";
+            case Omf::RecordType::Lpubdef:     return "LPUBDEF";
+            case Omf::RecordType::Lpubdef32:   return "LPUBDEF32";
+            case Omf::RecordType::Lcomdef:     return "LCOMDEF";
+            case Omf::RecordType::Cextdef:     return "CEXTDEF";
+            case Omf::RecordType::Comdat:      return "COMDAT";
+            case Omf::RecordType::Comdat32:    return "COMDAT32";
+            case Omf::RecordType::Linsym:      return "LINSYM";
+            case Omf::RecordType::Linsym32:    return "LINSYM32";
+            case Omf::RecordType::Alias:       return "ALIAS";
+            case Omf::RecordType::Nbkpat:      return "NBKPAT";
+            case Omf::RecordType::Nbkpat32:    return "NBKPAT32";
+            case Omf::RecordType::Llnames:     return "LLNAMES";
+            case Omf::RecordType::Vernum:      return "VERNUM";
+            case Omf::RecordType::Vendext:     return "VENDEXT";
+            case Omf::RecordType::MsLibHeader: return "MSLIBHDR";
+            case Omf::RecordType::MsLibEnd:    return "MSLIBEND";
+        }
+        return "UNKNOWN";
+    }
+
+    RecordCategory GetRecordCategory( Omf::RecordType const type ) noexcept {
+        switch ( type ) {
+            case Omf::RecordType::Theadr:
+            case Omf::RecordType::Lheadr:
+            case Omf::RecordType::Rheadr:
+            case Omf::RecordType::Modend:
+            case Omf::RecordType::Modend32:
+            case Omf::RecordType::Vernum:
+                return RecordCategory::Header;
+
+            case Omf::RecordType::Lnames:
+            case Omf::RecordType::Llnames:
+                return RecordCategory::Names;
+
+            case Omf::RecordType::Segdef:
+            case Omf::RecordType::Segdef32:
+            case Omf::RecordType::Ovldef:
+            case Omf::RecordType::Endrec:
+                return RecordCategory::Segments;
+
+            case Omf::RecordType::Grpdef:
+                return RecordCategory::Groups;
+
+            case Omf::RecordType::Pubdef:
+            case Omf::RecordType::Pubdef32:
+            case Omf::RecordType::Lpubdef:
+            case Omf::RecordType::Lpubdef32:
+            case Omf::RecordType::Comdef:
+            case Omf::RecordType::Lcomdef:
+            case Omf::RecordType::Alias:
+                return RecordCategory::Publics;
+
+            case Omf::RecordType::Extdef:
+            case Omf::RecordType::Lextdef:
+            case Omf::RecordType::Lextdef32:
+            case Omf::RecordType::Cextdef:
+                return RecordCategory::Externals;
+
+            case Omf::RecordType::Ledata:
+            case Omf::RecordType::Ledata32:
+            case Omf::RecordType::Lidata:
+            case Omf::RecordType::Lidata32:
+            case Omf::RecordType::Comdat:
+            case Omf::RecordType::Comdat32:
+            case Omf::RecordType::Redata:
+            case Omf::RecordType::Ridata:
+            case Omf::RecordType::Pedata:
+            case Omf::RecordType::Pidata:
+                return RecordCategory::Data;
+
+            case Omf::RecordType::Fixupp:
+            case Omf::RecordType::Fixupp32:
+            case Omf::RecordType::Bakpat:
+            case Omf::RecordType::Bakpat32:
+            case Omf::RecordType::Nbkpat:
+            case Omf::RecordType::Nbkpat32:
+            case Omf::RecordType::Regint:
+                return RecordCategory::Fixups;
+
+            case Omf::RecordType::Coment:
+            case Omf::RecordType::Typdef:
+            case Omf::RecordType::Locsym:
+            case Omf::RecordType::Locsym32:
+            case Omf::RecordType::Linnum:
+            case Omf::RecordType::Linnum32:
+            case Omf::RecordType::Linsym:
+            case Omf::RecordType::Linsym32:
+            case Omf::RecordType::Blkdef:
+            case Omf::RecordType::Blkdef32:
+            case Omf::RecordType::Blkend:
+            case Omf::RecordType::Blkend32:
+            case Omf::RecordType::Debsym:
+            case Omf::RecordType::Vendext:
+                return RecordCategory::DebugAndComments;
+
+            case Omf::RecordType::Libhed:
+            case Omf::RecordType::Libnam:
+            case Omf::RecordType::Libloc:
+            case Omf::RecordType::Libdic:
+            case Omf::RecordType::MsLibHeader:
+            case Omf::RecordType::MsLibEnd:
+                return RecordCategory::Library;
+        }
+        return RecordCategory::Other;
+    }
+
+    QString GetRecordCategoryName( RecordCategory const category ) {
+        switch ( category ) {
+            case RecordCategory::Header:           return QStringLiteral( "Header & End"     );
+            case RecordCategory::Names:            return QStringLiteral( "Logical Names"    );
+            case RecordCategory::Segments:         return QStringLiteral( "Segments"         );
+            case RecordCategory::Groups:           return QStringLiteral( "Groups"           );
+            case RecordCategory::Publics:          return QStringLiteral( "Publics & Alias"  );
+            case RecordCategory::Externals:        return QStringLiteral( "Externals"        );
+            case RecordCategory::Data:             return QStringLiteral( "Code & Data"      );
+            case RecordCategory::Fixups:           return QStringLiteral( "Fixups"           );
+            case RecordCategory::DebugAndComments: return QStringLiteral( "Comments & Debug" );
+            case RecordCategory::Library:          return QStringLiteral( "Library"          );
+            case RecordCategory::Other:            return QStringLiteral( "Other / Unknown"  );
+        }
+        return QStringLiteral( "Other" );
+    }
+
+    QString DecodeToQString( std::string_view const rawBytes, Omf::CodePage const cp ) {
+        std::string const utf8 { Omf::DecodeOmfString( rawBytes, cp ) };
+        return QString::fromUtf8( utf8.data( ), static_cast<qsizetype>( utf8.size( ) ) );
+    }
+
+    QString FormatSymbolForDisplay( std::string_view const rawSymbol, DisplaySettings const& settings ) {
+        std::string const demangled { Omf::DemangleSymbol( rawSymbol, settings.demangleOptions ) };
+        return DecodeToQString( demangled, settings.codePage );
+    }
+
+    QString ResolveModuleDisplayName( Omf::OmfModule const& module, std::size_t const moduleIndex, Omf::CodePage const cp ) {
+        if ( auto const rawName { module.GetModuleName( ) }; rawName.has_value( ) && !rawName->empty( ) ) {
+            return DecodeToQString( *rawName, cp );
+        }
+        return QStringLiteral( "<Module #%1>" ).arg( moduleIndex + 1u );
+    }
+
+    ExpandedIteratedData ExpandIteratedBlocks(
+        std::vector<Omf::OmfLidataRecord::IteratedDataBlock> const& blocks,
+        std::size_t const                                           maxBytes
+    ) {
+        ExpandedIteratedData result;
+        for ( auto const& block : blocks ) {
+            ExpandBlockRecursive( block, maxBytes, 0, result );
+            if ( result.truncated ) {
+                break;
+            }
+        }
+        return result;
+    }
+
+} // namespace OmfExplorer
+

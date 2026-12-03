@@ -1,0 +1,4 @@
+[submodule "external/libomf"]
+	path = external/libomf
+	url = https://github.com/icekarma/OmfEdit.git
+	branch = master

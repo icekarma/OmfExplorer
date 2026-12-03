@@ -1,0 +1,12 @@
+*                       text=auto eol=crlf
+CMakeLists.txt          text=auto eol=lf
+.gitmodules             text=auto eol=lf
+
+*.vcxproj.user          export-ignore
+.git                    export-ignore
+.vs                     export-ignore
+bin                     export-ignore
+lib                     export-ignore
+obj                     export-ignore
+build                   export-ignore
+

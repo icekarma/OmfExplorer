@@ -1,0 +1,52 @@
+# Build outputs & intermediates
+/bin/
+/lib/
+/obj/
+/build/
+/out/
+/cmake-build-*/
+x64/
+Win32/
+Debug/
+Release/
+GeneratedFiles/
+
+# Visual Studio & Qt VS Tools
+.vs/
+*.user
+*.suo
+*.sdf
+*.opensdf
+*.db
+*.db-shm
+*.db-wal
+*.VC.db
+*.VC.opendb
+*.ipch
+*.pdb
+*.ilk
+*.exp
+*.log
+*.tlog
+*.lastbuildstate
+*.qtvscr
+
+# CMake / Ninja / Make
+CMakeCache.txt
+CMakeFiles/
+cmake_install.cmake
+CTestTestfile.cmake
+Testing/
+compile_commands.json
+Makefile
+*.ninja
+.ninja_deps
+.ninja_log
+
+# OS / Editor junk
+.DS_Store
+Thumbs.db
+desktop.ini
+*.swp
+*~
+
