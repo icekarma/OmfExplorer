@@ -120,16 +120,22 @@
     </Manifest>
   </ItemDefinitionGroup>
   <ItemGroup>
+    <QtMoc Include="..\src\ui\AddRecordDialog.h" />
+    <QtMoc Include="..\src\ui\DiagnosticsWidget.h" />
     <QtMoc Include="..\src\ui\HexViewWidget.h" />
     <QtMoc Include="..\src\ui\MainWindow.h" />
     <QtMoc Include="..\src\ui\RecordInspectorWidget.h" />
+    <QtMoc Include="..\src\ui\SpecializedEditors.h" />
     <QtMoc Include="..\src\ui\SymbolCatalogWidget.h" />
   </ItemGroup>
   <ItemGroup>
     <ClCompile Include="..\src\main.cpp" />
+    <ClCompile Include="..\src\ui\AddRecordDialog.cpp" />
+    <ClCompile Include="..\src\ui\DiagnosticsWidget.cpp" />
     <ClCompile Include="..\src\ui\HexViewWidget.cpp" />
     <ClCompile Include="..\src\ui\MainWindow.cpp" />
     <ClCompile Include="..\src\ui\RecordInspectorWidget.cpp" />
+    <ClCompile Include="..\src\ui\SpecializedEditors.cpp" />
     <ClCompile Include="..\src\ui\SymbolCatalogWidget.cpp" />
   </ItemGroup>
   <ItemGroup>

@@ -1,6 +1,7 @@
 #pragma once
 
 #include "core/OmfTypes.h"
+#include "core/UndoCommands.h"
 
 #include <omf/Omf.h>
 
@@ -11,6 +12,7 @@
 #include <memory>
 #include <optional>
 #include <span>
+#include <utility>
 #include <vector>
 
 #include <QString>
@@ -46,7 +48,17 @@ namespace OmfExplorer {
         Omf::ChecksumPolicy GetSaveChecksumPolicy( ) const noexcept                  { return _saveChecksumPolicy;   }
         void                SetSaveChecksumPolicy( Omf::ChecksumPolicy const policy ) noexcept { _saveChecksumPolicy = policy; }
 
-        bool IsDirty( ) const noexcept { return _file.IsDirty( ); }
+        UndoStack&       GetUndoStack( ) noexcept       { return _undoStack; }
+        UndoStack const& GetUndoStack( ) const noexcept { return _undoStack; }
+
+        bool IsDirty( ) const noexcept { return !_undoStack.IsClean( ) || _file.IsDirty( ); }
+
+        // Saves to targetPath (or existing _filePath if empty). Updates _filePath, _originalBytes,
+        // reloads clean round-trip state, and marks UndoStack clean.
+        void SaveToFile( QString const& targetPath = { }, std::optional<Omf::ChecksumPolicy> const policyOverride = std::nullopt );
+
+        // Replaces record at loc and returns the previous record (used by ModifyRecordCommand).
+        std::unique_ptr<Omf::OmfRecord> ReplaceRecordAt( RecordLocation const& loc, std::unique_ptr<Omf::OmfRecord> replacement );
 
         // Record lookup & offset computation
         Omf::OmfRecord const* GetRecordAt( RecordLocation const& loc ) const noexcept;
@@ -54,7 +66,7 @@ namespace OmfExplorer {
         std::size_t           ComputeRecordOffset( RecordLocation const& loc ) const;
         std::size_t           ComputeMsLibDictionaryOffset( ) const;
 
-        // 1-based OMF index resolution helpers within a specific module
+        // 1-based OMF index resolution & picker-list helpers within a specific module
         std::optional<RecordLocation> FindLnamesRecordForIndex( int const docIndex, int const moduleIndex, Omf::NameIndex const nameIdx ) const noexcept;
         std::optional<RecordLocation> FindSegdefRecordForIndex( int const docIndex, int const moduleIndex, Omf::SegmentIndex const segIdx ) const noexcept;
         std::optional<RecordLocation> FindGrpdefRecordForIndex( int const docIndex, int const moduleIndex, Omf::GroupIndex const grpIdx ) const noexcept;
@@ -63,6 +75,11 @@ namespace OmfExplorer {
         std::optional<std::string_view> ResolveSegmentName( int const moduleIndex, Omf::SegmentIndex const segIdx ) const noexcept;
         std::optional<std::string_view> ResolveGroupName( int const moduleIndex, Omf::GroupIndex const grpIdx ) const noexcept;
         std::optional<std::string_view> ResolveExternalName( int const moduleIndex, Omf::ExternalIndex const extIdx ) const noexcept;
+
+        std::vector<std::pair<std::uint16_t, QString>> ListLogicalNames( int const moduleIndex, Omf::CodePage const cp ) const;
+        std::vector<std::pair<std::uint16_t, QString>> ListSegments( int const moduleIndex, Omf::CodePage const cp ) const;
+        std::vector<std::pair<std::uint16_t, QString>> ListGroups( int const moduleIndex, Omf::CodePage const cp ) const;
+        std::vector<std::pair<std::uint16_t, QString>> ListExternals( int const moduleIndex, DisplaySettings const& settings ) const;
 
     private:
 
@@ -80,6 +97,7 @@ namespace OmfExplorer {
         std::vector<std::byte>               _originalBytes;
         std::vector<Omf::OmfChecksumWarning> _loadChecksumWarnings;
         Omf::ChecksumPolicy                  _saveChecksumPolicy { Omf::ChecksumPolicy::PreserveOriginal };
+        UndoStack                            _undoStack;
 
     };
 

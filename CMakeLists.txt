@@ -39,14 +39,22 @@ endif()
 #=============================================================================
 
 add_library(OmfExplorerCore STATIC
+    src/core/IndexRenumberer.cpp
+    src/core/IndexRenumberer.h
+    src/core/IntegrityValidator.cpp
+    src/core/IntegrityValidator.h
     src/core/OmfDocument.cpp
     src/core/OmfDocument.h
     src/core/OmfTypes.cpp
     src/core/OmfTypes.h
     src/core/OmfWorkspace.cpp
     src/core/OmfWorkspace.h
+    src/core/RecordFactory.cpp
+    src/core/RecordFactory.h
     src/core/RecordSchema.cpp
     src/core/RecordSchema.h
+    src/core/UndoCommands.cpp
+    src/core/UndoCommands.h
     src/core/WorkspaceSymbolIndex.cpp
     src/core/WorkspaceSymbolIndex.h
     src/core/WorkspaceTreeModel.cpp
@@ -73,12 +81,18 @@ endif()
 
 add_executable(OmfExplorer WIN32
     src/main.cpp
+    src/ui/AddRecordDialog.cpp
+    src/ui/AddRecordDialog.h
+    src/ui/DiagnosticsWidget.cpp
+    src/ui/DiagnosticsWidget.h
     src/ui/HexViewWidget.cpp
     src/ui/HexViewWidget.h
     src/ui/MainWindow.cpp
     src/ui/MainWindow.h
     src/ui/RecordInspectorWidget.cpp
     src/ui/RecordInspectorWidget.h
+    src/ui/SpecializedEditors.cpp
+    src/ui/SpecializedEditors.h
     src/ui/SymbolCatalogWidget.cpp
     src/ui/SymbolCatalogWidget.h
 )

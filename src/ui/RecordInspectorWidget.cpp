@@ -1,9 +1,19 @@
 #include "ui/RecordInspectorWidget.h"
 
+#include "core/UndoCommands.h"
+#include "ui/SpecializedEditors.h"
+
+#include <QComboBox>
 #include <QFont>
+#include <QHBoxLayout>
 #include <QHeaderView>
 #include <QLabel>
+#include <QLineEdit>
+#include <QMessageBox>
 #include <QPalette>
+#include <QPushButton>
+#include <QStyledItemDelegate>
+#include <QTabWidget>
 #include <QTreeWidget>
 #include <QVBoxLayout>
 
@@ -12,11 +22,148 @@ namespace OmfExplorer {
     namespace {
 
         constexpr int kLinkLocationRole { Qt::UserRole + 10 };
+        constexpr int kEditSpecRole     { Qt::UserRole + 11 };
+
+        class FieldEditorDelegate final:
+            public QStyledItemDelegate
+        {
+
+        public:
+
+            explicit FieldEditorDelegate( RecordInspectorWidget* const owner ):
+                QStyledItemDelegate { owner },
+                _owner              { owner }
+            {
+                /*empty*/
+            }
+
+            QWidget* createEditor( QWidget* const parent, QStyleOptionViewItem const& /*option*/, QModelIndex const& index ) const override {
+                if ( index.column( ) != 1 ) {
+                    return nullptr;
+                }
+                QVariant const v { index.siblingAtColumn( 0 ).data( kEditSpecRole ) };
+                if ( !v.canConvert<FieldEditSpec>( ) ) {
+                    return nullptr;
+                }
+                FieldEditSpec const spec { v.value<FieldEditSpec>( ) };
+                if ( !spec.IsEditable( ) ) {
+                    return nullptr;
+                }
+
+                if ( spec.kind == FieldEditKind::Bool ) {
+                    auto* const combo { new QComboBox( parent ) };
+                    combo->addItem( QStringLiteral( "No" ),  false );
+                    combo->addItem( QStringLiteral( "Yes" ), true  );
+                    return combo;
+                }
+
+                if ( spec.kind == FieldEditKind::Enum ) {
+                    auto* const combo { new QComboBox( parent ) };
+                    for ( auto const& [val, label] : spec.enumOptions ) {
+                        combo->addItem( label, static_cast<unsigned int>( val ) );
+                    }
+                    return combo;
+                }
+
+                if ( ( spec.kind == FieldEditKind::NameIndexRef    ) ||
+                     ( spec.kind == FieldEditKind::SegmentIndexRef ) ||
+                     ( spec.kind == FieldEditKind::GroupIndexRef   ) ||
+                     ( spec.kind == FieldEditKind::ExternalIndexRef ) )
+                {
+                    auto* const combo { new QComboBox( parent ) };
+                    combo->addItem( QStringLiteral( "#0 (none)" ), 0u );
+
+                    OmfWorkspace const* const ws  { _owner->GetWorkspace( ) };
+                    RecordLocation const&     loc { _owner->GetCurrentLocation( ) };
+                    if ( ( ws != nullptr ) && loc.IsValid( ) ) {
+                        if ( OmfDocument const* const doc { ws->GetDocument( loc.documentIndex ) }; doc != nullptr ) {
+                            std::vector<std::pair<std::uint16_t, QString>> items;
+                            if ( spec.kind == FieldEditKind::NameIndexRef ) {
+                                items = doc->ListLogicalNames( loc.moduleIndex, ws->GetDisplaySettings( ).codePage );
+                            } else if ( spec.kind == FieldEditKind::SegmentIndexRef ) {
+                                items = doc->ListSegments( loc.moduleIndex, ws->GetDisplaySettings( ).codePage );
+                            } else if ( spec.kind == FieldEditKind::GroupIndexRef ) {
+                                items = doc->ListGroups( loc.moduleIndex, ws->GetDisplaySettings( ).codePage );
+                            } else {
+                                items = doc->ListExternals( loc.moduleIndex, ws->GetDisplaySettings( ) );
+                            }
+                            for ( auto const& [id, name] : items ) {
+                                combo->addItem( QStringLiteral( "#%1 \"%2\"" ).arg( id ).arg( name ), static_cast<unsigned int>( id ) );
+                            }
+                        }
+                    }
+
+                    unsigned int const cur { spec.currentValue.toUInt( ) };
+                    if ( ( cur != 0u ) && ( combo->findData( cur ) < 0 ) ) {
+                        combo->addItem( QStringLiteral( "#%1 <out-of-range>" ).arg( cur ), cur );
+                    }
+                    return combo;
+                }
+
+                return new QLineEdit( parent );
+            }
+
+            void setEditorData( QWidget* const editor, QModelIndex const& index ) const override {
+                FieldEditSpec const spec { index.siblingAtColumn( 0 ).data( kEditSpecRole ).value<FieldEditSpec>( ) };
+                if ( auto* const combo { qobject_cast<QComboBox*>( editor ) }; combo != nullptr ) {
+                    int const pos { combo->findData( spec.currentValue ) };
+                    if ( pos >= 0 ) {
+                        combo->setCurrentIndex( pos );
+                    }
+                    return;
+                }
+                if ( auto* const edit { qobject_cast<QLineEdit*>( editor ) }; edit != nullptr ) {
+                    if ( spec.kind == FieldEditKind::String ) {
+                        edit->setText( spec.currentValue.toString( ) );
+                    } else if ( ( spec.kind == FieldEditKind::UInt8 ) || ( spec.kind == FieldEditKind::UInt16 ) || ( spec.kind == FieldEditKind::UInt32 ) ) {
+                        edit->setText( QStringLiteral( "0x%1" ).arg( spec.currentValue.toUInt( ), 0, 16 ).toUpper( ) );
+                    }
+                }
+            }
+
+            void setModelData( QWidget* const editor, QAbstractItemModel* const /*model*/, QModelIndex const& index ) const override {
+                auto const* const tree { qobject_cast<QTreeWidget const*>( parent( )->findChild<QTreeWidget*>( ) ) };
+                (void)tree;
+                FieldEditSpec const spec { index.siblingAtColumn( 0 ).data( kEditSpecRole ).value<FieldEditSpec>( ) };
+                QVariant newVal;
+
+                if ( auto* const combo { qobject_cast<QComboBox*>( editor ) }; combo != nullptr ) {
+                    newVal = combo->currentData( );
+                } else if ( auto* const edit { qobject_cast<QLineEdit*>( editor ) }; edit != nullptr ) {
+                    if ( spec.kind == FieldEditKind::String ) {
+                        newVal = edit->text( );
+                    } else {
+                        QString const trimmed { edit->text( ).trimmed( ) };
+                        bool          ok      { false };
+                        int const     base    { trimmed.startsWith( QStringLiteral( "0x" ), Qt::CaseInsensitive ) ? 16 : 10 };
+                        unsigned long const parsed { trimmed.toULong( &ok, base ) };
+                        if ( !ok ) {
+                            QMessageBox::warning( _owner, QStringLiteral( "Invalid Number" ), QStringLiteral( "Enter a valid decimal or 0x-prefixed hexadecimal number." ) );
+                            return;
+                        }
+                        newVal = static_cast<unsigned int>( parsed );
+                    }
+                }
+
+                // Resolve QTreeWidgetItem from the model index via widget lookup
+                if ( auto* const tw { _owner->findChild<QTreeWidget*>( ) }; tw != nullptr ) {
+                    if ( QTreeWidgetItem* const item { tw->currentItem( ) }; item != nullptr ) {
+                        _owner->CommitFieldEdit( item, newVal );
+                    }
+                }
+            }
+
+        private:
+
+            RecordInspectorWidget* _owner;
+
+        };
 
     } // anonymous namespace
 
-    RecordInspectorWidget::RecordInspectorWidget( QWidget* const parent ):
-        QWidget { parent }
+    RecordInspectorWidget::RecordInspectorWidget( OmfWorkspace* const workspace, QWidget* const parent ):
+        QWidget    { parent    },
+        _workspace { workspace }
     {
         auto* const layout { new QVBoxLayout( this ) };
         layout->setContentsMargins( 6, 6, 6, 6 );
@@ -29,27 +176,78 @@ namespace OmfExplorer {
         _titleLabel->setFont( titleFont );
         _titleLabel->setTextInteractionFlags( Qt::TextSelectableByMouse );
 
-        _subtitleLabel = new QLabel( QStringLiteral( "Open one or more .obj or .lib files to begin inspecting." ), this );
+        _subtitleLabel = new QLabel( QStringLiteral( "Open one or more .obj or .lib files to begin inspecting and editing." ), this );
         _subtitleLabel->setTextInteractionFlags( Qt::TextSelectableByMouse );
 
-        _tree = new QTreeWidget( this );
+        layout->addWidget( _titleLabel );
+        layout->addWidget( _subtitleLabel );
+
+        _tabs = new QTabWidget( this );
+        layout->addWidget( _tabs, 1 );
+
+        // Tab 0: Editable Properties Tree
+        auto* const propPage   { new QWidget( _tabs ) };
+        auto* const propLayout { new QVBoxLayout( propPage ) };
+        propLayout->setContentsMargins( 4, 4, 4, 4 );
+        propLayout->setSpacing( 4 );
+
+        auto* const listBar { new QHBoxLayout( ) };
+        _addEntryBtn    = new QPushButton( QStringLiteral( "+ Add Entry" ), propPage );
+        _removeEntryBtn = new QPushButton( QStringLiteral( "- Remove" ),    propPage );
+        _moveUpEntryBtn = new QPushButton( QStringLiteral( "Move Up" ),     propPage );
+        _moveDnEntryBtn = new QPushButton( QStringLiteral( "Move Down" ),   propPage );
+        auto* const hintLbl { new QLabel( QStringLiteral( "Double-click editable values to modify; double-click blue links to jump." ), propPage ) };
+
+        listBar->addWidget( _addEntryBtn );
+        listBar->addWidget( _removeEntryBtn );
+        listBar->addWidget( _moveUpEntryBtn );
+        listBar->addWidget( _moveDnEntryBtn );
+        listBar->addSpacing( 8 );
+        listBar->addWidget( hintLbl, 1 );
+        propLayout->addLayout( listBar );
+
+        _tree = new QTreeWidget( propPage );
         _tree->setColumnCount( 3 );
         _tree->setHeaderLabels( { QStringLiteral( "Field" ), QStringLiteral( "Value" ), QStringLiteral( "Details" ) } );
         _tree->setAlternatingRowColors( true );
         _tree->setUniformRowHeights( true );
         _tree->setSelectionMode( QAbstractItemView::SingleSelection );
+        _tree->setEditTriggers( QAbstractItemView::DoubleClicked | QAbstractItemView::EditKeyPressed );
+        _tree->setItemDelegateForColumn( 1, new FieldEditorDelegate( this ) );
         _tree->header( )->setSectionResizeMode( 0, QHeaderView::ResizeToContents );
         _tree->header( )->setSectionResizeMode( 1, QHeaderView::Stretch );
         _tree->header( )->setSectionResizeMode( 2, QHeaderView::ResizeToContents );
+        propLayout->addWidget( _tree, 1 );
 
-        layout->addWidget( _titleLabel );
-        layout->addWidget( _subtitleLabel );
-        layout->addWidget( _tree, 1 );
+        _tabs->addTab( propPage, QStringLiteral( "Properties" ) );
 
-        connect( _tree, &QTreeWidget::itemDoubleClicked, this, &RecordInspectorWidget::_OnItemActivated );
+        // Specialized editor widgets (attached dynamically as Tab 1 when matching record is selected)
+        _segdefDesigner = new SegdefDesignerWidget( _workspace, this );
+        _fixuppBuilder  = new FixuppBuilderWidget( _workspace, this );
+        _comentEditor   = new ComentEditorWidget( _workspace, this );
+        _dataOverlay    = new DataFixupOverlayWidget( _workspace, this );
+        _segdefDesigner->hide( );
+        _fixuppBuilder->hide( );
+        _comentEditor->hide( );
+        _dataOverlay->hide( );
+
+        connect( _segdefDesigner, &SegdefDesignerWidget::RecordModified,     this, &RecordInspectorWidget::RecordModified );
+        connect( _fixuppBuilder,  &FixuppBuilderWidget::RecordModified,      this, &RecordInspectorWidget::RecordModified );
+        connect( _comentEditor,   &ComentEditorWidget::RecordModified,       this, &RecordInspectorWidget::RecordModified );
+        connect( _dataOverlay,    &DataFixupOverlayWidget::NavigateToLocation, this, &RecordInspectorWidget::NavigateToLocation );
+
+        connect( _tree, &QTreeWidget::itemDoubleClicked,    this, &RecordInspectorWidget::_OnItemDoubleClicked );
+        connect( _tree, &QTreeWidget::currentItemChanged,   this, [this]( QTreeWidgetItem*, QTreeWidgetItem* ) { _UpdateListButtons( ); } );
+        connect( _addEntryBtn,    &QPushButton::clicked,    this, &RecordInspectorWidget::_OnAddListEntry    );
+        connect( _removeEntryBtn, &QPushButton::clicked,    this, &RecordInspectorWidget::_OnRemoveListEntry );
+        connect( _moveUpEntryBtn, &QPushButton::clicked,    this, [this]( ) { _OnMoveListEntry( -1 ); } );
+        connect( _moveDnEntryBtn, &QPushButton::clicked,    this, [this]( ) { _OnMoveListEntry(  1 ); } );
+
+        _UpdateListButtons( );
     }
 
-    void RecordInspectorWidget::ShowDecodedRecord( DecodedRecord const& decoded ) {
+    void RecordInspectorWidget::ShowDecodedRecord( DecodedRecord const& decoded, RecordLocation const& location ) {
+        _location = location;
         _titleLabel->setText( decoded.title );
         _subtitleLabel->setText( decoded.subtitle );
 
@@ -57,12 +255,18 @@ namespace OmfExplorer {
         _AddFieldItems( nullptr, decoded.fields );
         _tree->expandToDepth( 1 );
         _tree->resizeColumnToContents( 0 );
+
+        _UpdateListButtons( );
+        _UpdateSpecializedTab( );
     }
 
     void RecordInspectorWidget::Clear( ) {
+        _location = RecordLocation { };
         _titleLabel->setText( QStringLiteral( "OMF Explorer" ) );
-        _subtitleLabel->setText( QStringLiteral( "Open one or more .obj or .lib files to begin inspecting." ) );
+        _subtitleLabel->setText( QStringLiteral( "Open one or more .obj or .lib files to begin inspecting and editing." ) );
         _tree->clear( );
+        _UpdateListButtons( );
+        _UpdateSpecializedTab( );
     }
 
     void RecordInspectorWidget::_AddFieldItems( QTreeWidgetItem* const parentItem, std::vector<DecodedField> const& fields ) {
@@ -77,6 +281,11 @@ namespace OmfExplorer {
             item->setText( 0, f.name );
             item->setText( 1, f.value );
             item->setText( 2, f.detail );
+            item->setData( 0, kEditSpecRole, QVariant::fromValue( f.edit ) );
+
+            if ( f.edit.IsEditable( ) ) {
+                item->setFlags( item->flags( ) | Qt::ItemIsEditable );
+            }
 
             if ( f.linkTarget.has_value( ) && f.linkTarget->IsValid( ) ) {
                 item->setData( 0, kLinkLocationRole, QVariant::fromValue( *f.linkTarget ) );
@@ -84,7 +293,7 @@ namespace OmfExplorer {
                 QFont linkFont { item->font( 1 ) };
                 linkFont.setUnderline( true );
                 item->setFont( 1, linkFont );
-                item->setToolTip( 1, QStringLiteral( "Double-click to jump to target record" ) );
+                item->setToolTip( 2, QStringLiteral( "Double-click Field or Details column to jump to target record" ) );
             }
 
             if ( !f.children.empty( ) ) {
@@ -93,10 +302,135 @@ namespace OmfExplorer {
         }
     }
 
-    void RecordInspectorWidget::_OnItemActivated( QTreeWidgetItem* const item, int const /*column*/ ) {
+    void RecordInspectorWidget::_UpdateListButtons( ) {
+        bool canAdd    { false };
+        bool canRemove { false };
+        bool canMove   { false };
+
+        if ( _location.IsValid( ) ) {
+            if ( QTreeWidgetItem const* const item { _tree->currentItem( ) }; item != nullptr ) {
+                FieldEditSpec const spec { item->data( 0, kEditSpecRole ).value<FieldEditSpec>( ) };
+                if ( spec.isListRoot ) {
+                    canAdd = true;
+                } else if ( spec.isListItem ) {
+                    canAdd    = true;
+                    canRemove = true;
+                    canMove   = true;
+                } else if ( item->parent( ) != nullptr ) {
+                    FieldEditSpec const pSpec { item->parent( )->data( 0, kEditSpecRole ).value<FieldEditSpec>( ) };
+                    if ( pSpec.isListItem ) {
+                        canAdd    = true;
+                        canRemove = true;
+                        canMove   = true;
+                    }
+                }
+            }
+        }
+
+        _addEntryBtn->setEnabled( canAdd );
+        _removeEntryBtn->setEnabled( canRemove );
+        _moveUpEntryBtn->setEnabled( canMove );
+        _moveDnEntryBtn->setEnabled( canMove );
+    }
+
+    void RecordInspectorWidget::_UpdateSpecializedTab( ) {
+        int const prevTabIdx { _tabs->currentIndex( ) };
+        while ( _tabs->count( ) > 1 ) {
+            QWidget* const w { _tabs->widget( 1 ) };
+            _tabs->removeTab( 1 );
+            if ( w != nullptr ) {
+                w->hide( );
+            }
+        }
+
+        if ( !_location.IsValid( ) || ( _workspace == nullptr ) ) {
+            return;
+        }
+        OmfDocument const* const doc { _workspace->GetDocument( _location.documentIndex ) };
+        if ( doc == nullptr ) {
+            return;
+        }
+        Omf::OmfRecord const* const rec { doc->GetRecordAt( _location ) };
+        if ( rec == nullptr ) {
+            return;
+        }
+
+        if ( rec->As<Omf::OmfSegdefRecord>( ) != nullptr ) {
+            _segdefDesigner->LoadRecord( _location );
+            _segdefDesigner->show( );
+            _tabs->addTab( _segdefDesigner, QStringLiteral( "SEGDEF Designer" ) );
+        } else if ( rec->As<Omf::OmfFixuppRecord>( ) != nullptr ) {
+            _fixuppBuilder->LoadRecord( _location );
+            _fixuppBuilder->show( );
+            _tabs->addTab( _fixuppBuilder, QStringLiteral( "FIXUPP Builder" ) );
+        } else if ( rec->As<Omf::OmfComentRecord>( ) != nullptr ) {
+            _comentEditor->LoadRecord( _location );
+            _comentEditor->show( );
+            _tabs->addTab( _comentEditor, QStringLiteral( "COMENT Editor" ) );
+        } else if ( ( rec->As<Omf::OmfLedataRecord>( ) != nullptr ) ||
+                    ( rec->As<Omf::OmfLidataRecord>( ) != nullptr ) ||
+                    ( rec->As<Omf::OmfComdatRecord>( ) != nullptr ) )
+        {
+            _dataOverlay->LoadRecord( _location );
+            _dataOverlay->show( );
+            _tabs->addTab( _dataOverlay, QStringLiteral( "Attached Fixups" ) );
+        }
+
+        if ( ( prevTabIdx == 1 ) && ( _tabs->count( ) > 1 ) ) {
+            _tabs->setCurrentIndex( 1 );
+        }
+    }
+
+    bool RecordInspectorWidget::CommitFieldEdit( QTreeWidgetItem* const item, QVariant const& newValue ) {
+        if ( ( item == nullptr ) || !_location.IsValid( ) || ( _workspace == nullptr ) ) {
+            return false;
+        }
+        OmfDocument* const doc { _workspace->GetDocument( _location.documentIndex ) };
+        if ( doc == nullptr ) {
+            return false;
+        }
+        Omf::OmfRecord const* const cur { doc->GetRecordAt( _location ) };
+        if ( cur == nullptr ) {
+            return false;
+        }
+
+        FieldEditSpec const spec { item->data( 0, kEditSpecRole ).value<FieldEditSpec>( ) };
+        if ( !spec.IsEditable( ) ) {
+            return false;
+        }
+
+        auto    cloned { cur->Clone( ) };
+        QString err;
+        if ( !RecordSchema::ApplyFieldEdit( *cloned, spec, newValue, _workspace->GetDisplaySettings( ).codePage, &err ) ) {
+            if ( !err.isEmpty( ) ) {
+                QMessageBox::warning( this, QStringLiteral( "Invalid Field Value" ), err );
+            }
+            return false;
+        }
+
+        doc->GetUndoStack( ).Push(
+            std::make_unique<ModifyRecordCommand>(
+                doc,
+                _location,
+                std::move( cloned ),
+                QStringLiteral( "Edit %1" ).arg( item->text( 0 ) )
+            )
+        );
+        _workspace->NotifyDocumentChanged( _location.documentIndex );
+        emit RecordModified( _location );
+        return true;
+    }
+
+    void RecordInspectorWidget::_OnItemDoubleClicked( QTreeWidgetItem* const item, int const column ) {
         if ( item == nullptr ) {
             return;
         }
+        FieldEditSpec const spec { item->data( 0, kEditSpecRole ).value<FieldEditSpec>( ) };
+        // If user double-clicks the Value column on an editable field, let the inline editor open
+        if ( ( column == 1 ) && spec.IsEditable( ) ) {
+            return;
+        }
+        // Otherwise, if this row has a cross-reference link, jump to it!
         QVariant const v { item->data( 0, kLinkLocationRole ) };
         if ( v.canConvert<RecordLocation>( ) ) {
             RecordLocation const loc { v.value<RecordLocation>( ) };
@@ -106,5 +440,91 @@ namespace OmfExplorer {
         }
     }
 
-} // namespace OmfExplorer
+    void RecordInspectorWidget::_OnAddListEntry( ) {
+        if ( !_location.IsValid( ) || ( _workspace == nullptr ) ) { return; }
+        OmfDocument* const doc { _workspace->GetDocument( _location.documentIndex ) };
+        if ( doc == nullptr ) { return; }
+        Omf::OmfRecord const* const cur { doc->GetRecordAt( _location ) };
+        if ( cur == nullptr ) { return; }
 
+        QTreeWidgetItem const* item { _tree->currentItem( ) };
+        if ( item == nullptr ) { return; }
+        FieldEditSpec spec { item->data( 0, kEditSpecRole ).value<FieldEditSpec>( ) };
+        if ( spec.listKey.isEmpty( ) && ( item->parent( ) != nullptr ) ) {
+            spec = item->parent( )->data( 0, kEditSpecRole ).value<FieldEditSpec>( );
+        }
+        if ( spec.listKey.isEmpty( ) ) { return; }
+
+        auto    cloned { cur->Clone( ) };
+        QString err;
+        if ( !RecordSchema::AddListEntry( *cloned, spec.listKey, &err ) ) {
+            if ( !err.isEmpty( ) ) { QMessageBox::warning( this, QStringLiteral( "Add Entry Failed" ), err ); }
+            return;
+        }
+
+        doc->GetUndoStack( ).Push(
+            std::make_unique<ModifyRecordCommand>( doc, _location, std::move( cloned ), QStringLiteral( "Add %1 entry" ).arg( spec.listKey ) )
+        );
+        _workspace->NotifyDocumentChanged( _location.documentIndex );
+        emit RecordModified( _location );
+    }
+
+    void RecordInspectorWidget::_OnRemoveListEntry( ) {
+        if ( !_location.IsValid( ) || ( _workspace == nullptr ) ) { return; }
+        OmfDocument* const doc { _workspace->GetDocument( _location.documentIndex ) };
+        if ( doc == nullptr ) { return; }
+        Omf::OmfRecord const* const cur { doc->GetRecordAt( _location ) };
+        if ( cur == nullptr ) { return; }
+
+        QTreeWidgetItem const* item { _tree->currentItem( ) };
+        if ( item == nullptr ) { return; }
+        FieldEditSpec spec { item->data( 0, kEditSpecRole ).value<FieldEditSpec>( ) };
+        if ( !spec.isListItem && ( item->parent( ) != nullptr ) ) {
+            spec = item->parent( )->data( 0, kEditSpecRole ).value<FieldEditSpec>( );
+        }
+        if ( !spec.isListItem || ( spec.itemIndex < 0 ) ) { return; }
+
+        auto    cloned { cur->Clone( ) };
+        QString err;
+        if ( !RecordSchema::RemoveListEntry( *cloned, spec.listKey, spec.itemIndex, &err ) ) {
+            if ( !err.isEmpty( ) ) { QMessageBox::warning( this, QStringLiteral( "Remove Entry Failed" ), err ); }
+            return;
+        }
+
+        doc->GetUndoStack( ).Push(
+            std::make_unique<ModifyRecordCommand>( doc, _location, std::move( cloned ), QStringLiteral( "Remove %1 entry" ).arg( spec.listKey ) )
+        );
+        _workspace->NotifyDocumentChanged( _location.documentIndex );
+        emit RecordModified( _location );
+    }
+
+    void RecordInspectorWidget::_OnMoveListEntry( int const delta ) {
+        if ( !_location.IsValid( ) || ( _workspace == nullptr ) ) { return; }
+        OmfDocument* const doc { _workspace->GetDocument( _location.documentIndex ) };
+        if ( doc == nullptr ) { return; }
+        Omf::OmfRecord const* const cur { doc->GetRecordAt( _location ) };
+        if ( cur == nullptr ) { return; }
+
+        QTreeWidgetItem const* item { _tree->currentItem( ) };
+        if ( item == nullptr ) { return; }
+        FieldEditSpec spec { item->data( 0, kEditSpecRole ).value<FieldEditSpec>( ) };
+        if ( !spec.isListItem && ( item->parent( ) != nullptr ) ) {
+            spec = item->parent( )->data( 0, kEditSpecRole ).value<FieldEditSpec>( );
+        }
+        if ( !spec.isListItem || ( spec.itemIndex < 0 ) ) { return; }
+
+        int const targetIdx { spec.itemIndex + delta };
+        auto      cloned    { cur->Clone( ) };
+        QString   err;
+        if ( !RecordSchema::MoveListEntry( *cloned, spec.listKey, spec.itemIndex, targetIdx, &err ) ) {
+            return;
+        }
+
+        doc->GetUndoStack( ).Push(
+            std::make_unique<ModifyRecordCommand>( doc, _location, std::move( cloned ), QStringLiteral( "Reorder %1 entry" ).arg( spec.listKey ) )
+        );
+        _workspace->NotifyDocumentChanged( _location.documentIndex );
+        emit RecordModified( _location );
+    }
+
+} // namespace OmfExplorer

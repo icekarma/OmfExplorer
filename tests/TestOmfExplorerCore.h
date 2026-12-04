@@ -15,5 +15,12 @@ private slots:
     void TestSymbolCatalogCrossFileXRefs( );
     void TestRecordSchemaAndIteratedExpansion( );
 
-};
+    // Milestone 2 tests
+    void TestUndoRedoAndMacros( );
+    void TestRecordFactoryAll41Types( );
+    void TestRecordSchemaEditingAndAttachedFixups( );
+    void TestIndexRenumbererRemoveInsertMove( );
+    void TestIntegrityValidatorDiagnostics( );
+    void TestSaveRoundTripAndChecksumRepair( );
 
+};

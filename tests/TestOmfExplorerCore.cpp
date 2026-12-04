@@ -1,9 +1,13 @@
 #include "TestOmfExplorerCore.h"
 
+#include "core/IndexRenumberer.h"
+#include "core/IntegrityValidator.h"
 #include "core/OmfDocument.h"
 #include "core/OmfTypes.h"
 #include "core/OmfWorkspace.h"
+#include "core/RecordFactory.h"
 #include "core/RecordSchema.h"
+#include "core/UndoCommands.h"
 #include "core/WorkspaceSymbolIndex.h"
 #include "core/WorkspaceTreeModel.h"
 
@@ -261,6 +265,335 @@ void TestOmfExplorerCore::TestRecordSchemaAndIteratedExpansion( ) {
     // Verify demangling + code page formatting
     QCOMPARE( OmfExplorer::FormatSymbolForDisplay( "?foo@@YAXXZ", settings ), QStringLiteral( "void __cdecl foo(void)" ) );
     QCOMPARE( OmfExplorer::DecodeToQString( "caf\x82", Omf::CodePage { Omf::CodePage::Kind::Cp437, 437u } ), QString::fromUtf8( "caf\xC3\xA9" ) );
+}
+
+void TestOmfExplorerCore::TestUndoRedoAndMacros( ) {
+    Omf::OmfFile file;
+    file.AddModule( MakeProviderModule( ) );
+    std::vector<std::byte> const bytes { file.SerializeToMemory( ) };
+    auto doc { OmfExplorer::OmfDocument::FromOmfFile( QStringLiteral( "undo.obj" ), Omf::OmfFile::LoadFromMemory( bytes ), bytes ) };
+
+    QVERIFY( !doc->IsDirty( ) );
+    auto& stack { doc->GetUndoStack( ) };
+    QVERIFY( !stack.CanUndo( ) );
+    QVERIFY( !stack.CanRedo( ) );
+
+    // 1. ModifyRecordCommand
+    OmfExplorer::RecordLocation const hdrLoc { 0, 0, 0, false, false };
+    auto modHdr { doc->GetRecordAt( hdrLoc )->Clone( ) };
+    modHdr->As<Omf::OmfHeaderRecord>( )->SetModuleName( "RENAMED.C" );
+    stack.Push( std::make_unique<OmfExplorer::ModifyRecordCommand>( doc.get( ), hdrLoc, std::move( modHdr ), QStringLiteral( "Edit THEADR" ) ) );
+
+    QVERIFY( doc->IsDirty( ) );
+    QCOMPARE( doc->GetRecordAt( hdrLoc )->As<Omf::OmfHeaderRecord>( )->GetModuleName( ), std::string( "RENAMED.C" ) );
+
+    // 2. InsertRecordCommand + MoveRecordCommand inside a macro
+    std::size_t const origCount { doc->GetFile( ).GetModules( )[0].GetRecords( ).size( ) };
+    stack.BeginMacro( QStringLiteral( "Insert & Move COMENT" ) );
+    auto coment { std::make_unique<Omf::OmfComentRecord>( false, false, 0x00u, std::vector<std::byte> { std::byte { 'A' } } ) };
+    stack.Push( std::make_unique<OmfExplorer::InsertRecordCommand>( doc.get( ), 0, 1, std::move( coment ), QStringLiteral( "Insert COMENT" ) ) );
+    stack.Push( std::make_unique<OmfExplorer::MoveRecordCommand>( doc.get( ), 0, 1, 2, QStringLiteral( "Move COMENT" ) ) );
+    stack.EndMacro( );
+
+    QCOMPARE( doc->GetFile( ).GetModules( )[0].GetRecords( ).size( ), origCount + 1u );
+    QCOMPARE( doc->GetFile( ).GetModules( )[0].GetRecords( )[2]->GetRecordType( ), Omf::RecordType::Coment );
+
+    // 3. RemoveRecordCommand
+    stack.Push( std::make_unique<OmfExplorer::RemoveRecordCommand>( doc.get( ), 0, 2, QStringLiteral( "Remove COMENT" ) ) );
+    QCOMPARE( doc->GetFile( ).GetModules( )[0].GetRecords( ).size( ), origCount );
+
+    // Undo Remove -> Undo Macro -> Undo Modify
+    stack.Undo( );
+    QCOMPARE( doc->GetFile( ).GetModules( )[0].GetRecords( ).size( ), origCount + 1u );
+    QCOMPARE( doc->GetFile( ).GetModules( )[0].GetRecords( )[2]->GetRecordType( ), Omf::RecordType::Coment );
+
+    stack.Undo( );
+    QCOMPARE( doc->GetFile( ).GetModules( )[0].GetRecords( ).size( ), origCount );
+    QCOMPARE( doc->GetFile( ).GetModules( )[0].GetRecords( )[1]->GetRecordType( ), Omf::RecordType::Lnames );
+
+    stack.Undo( );
+    QCOMPARE( doc->GetRecordAt( hdrLoc )->As<Omf::OmfHeaderRecord>( )->GetModuleName( ), std::string( "PROVIDER.C" ) );
+    QVERIFY( stack.IsClean( ) );
+
+    // Redo Modify + Macro
+    stack.Redo( );
+    QCOMPARE( doc->GetRecordAt( hdrLoc )->As<Omf::OmfHeaderRecord>( )->GetModuleName( ), std::string( "RENAMED.C" ) );
+    stack.Redo( );
+    QCOMPARE( doc->GetFile( ).GetModules( )[0].GetRecords( ).size( ), origCount + 1u );
+    QCOMPARE( doc->GetFile( ).GetModules( )[0].GetRecords( )[2]->GetRecordType( ), Omf::RecordType::Coment );
+}
+
+void TestOmfExplorerCore::TestRecordFactoryAll41Types( ) {
+    auto const& templates { OmfExplorer::RecordFactory::GetAllTemplates( ) };
+    QVERIFY( templates.size( ) >= 40u );
+
+    for ( auto const& tmpl : templates ) {
+        auto rec16 { OmfExplorer::RecordFactory::CreateDefaultRecord( tmpl.opcode16 ) };
+        QVERIFY2( rec16 != nullptr, qPrintable( tmpl.name ) );
+        auto parsed16 { Omf::OmfFile::ParseRecord( tmpl.opcode16, rec16->GetRawPayload( ), rec16->ComputeChecksum( ), true, 0u ) };
+        QVERIFY2( parsed16 != nullptr, qPrintable( tmpl.name ) );
+        QCOMPARE( parsed16->GetRecordType( ), tmpl.opcode16 );
+
+        if ( tmpl.supports32Bit ) {
+            auto rec32 { OmfExplorer::RecordFactory::CreateDefaultRecord( tmpl.opcode32 ) };
+            QVERIFY2( rec32 != nullptr, qPrintable( tmpl.name + QStringLiteral( "32" ) ) );
+            auto parsed32 { Omf::OmfFile::ParseRecord( tmpl.opcode32, rec32->GetRawPayload( ), rec32->ComputeChecksum( ), true, 0u ) };
+            QVERIFY2( parsed32 != nullptr, qPrintable( tmpl.name + QStringLiteral( "32" ) ) );
+            QCOMPARE( parsed32->GetRecordType( ), tmpl.opcode32 );
+        }
+    }
+}
+
+void TestOmfExplorerCore::TestRecordSchemaEditingAndAttachedFixups( ) {
+    Omf::OmfFile consumerFile;
+    consumerFile.AddModule( MakeConsumerModule( ) );
+    auto doc { OmfExplorer::OmfDocument::FromOmfFile( QStringLiteral( "consumer.obj" ), std::move( consumerFile ) ) };
+    OmfExplorer::DisplaySettings settings;
+
+    // 1. ApplyFieldEdit on THEADR module name (fields[1]; fields[0] is isLibraryHeader)
+    OmfExplorer::RecordLocation const hdrLoc { 0, 0, 0, false, false };
+    auto const decodedHdr { OmfExplorer::RecordSchema::DecodeRecord( *doc, hdrLoc, settings ) };
+    QVERIFY( decodedHdr.fields.size( ) >= 2u );
+    QCOMPARE( decodedHdr.fields[1].edit.fieldKey, QStringLiteral( "moduleName" ) );
+
+    auto clonedHdr { doc->GetRecordAt( hdrLoc )->Clone( ) };
+    QString err;
+    QVERIFY2(
+        OmfExplorer::RecordSchema::ApplyFieldEdit( *clonedHdr, decodedHdr.fields[1].edit, QStringLiteral( "NEWMOD.C" ), settings.codePage, &err ),
+        qPrintable( err )
+    );
+    QCOMPARE( clonedHdr->As<Omf::OmfHeaderRecord>( )->GetModuleName( ), std::string( "NEWMOD.C" ) );
+
+    // Unrepresentable Unicode character under CP437 must be rejected cleanly
+    QString cpErr;
+    QVERIFY( !OmfExplorer::RecordSchema::ApplyFieldEdit(
+        *clonedHdr,
+        decodedHdr.fields[1].edit,
+        QString::fromUtf8( "\xE6\x97\xA5\xE6\x9C\xAC\xE8\xAA\x9E" ), // Japanese kanji
+        Omf::CodePage { Omf::CodePage::Kind::Cp437, 437u },
+        &cpErr
+    ) );
+    QVERIFY( !cpErr.isEmpty( ) );
+
+    // 2. Repeating list operations on LNAMES (record 1)
+    OmfExplorer::RecordLocation const lnamesLoc { 0, 0, 1, false, false };
+    auto clonedLnames { doc->GetRecordAt( lnamesLoc )->Clone( ) };
+    QCOMPARE( static_cast<int>( clonedLnames->As<Omf::OmfLnamesRecord>( )->GetNames( ).size( ) ), 3 );
+    QVERIFY( OmfExplorer::RecordSchema::AddListEntry( *clonedLnames, QStringLiteral( "names" ) ) );
+    QCOMPARE( static_cast<int>( clonedLnames->As<Omf::OmfLnamesRecord>( )->GetNames( ).size( ) ), 4 );
+    QVERIFY( OmfExplorer::RecordSchema::MoveListEntry( *clonedLnames, QStringLiteral( "names" ), 1, 2 ) );
+    QCOMPARE( clonedLnames->As<Omf::OmfLnamesRecord>( )->GetNames( )[1], std::string( "CODE" ) );
+    QCOMPARE( clonedLnames->As<Omf::OmfLnamesRecord>( )->GetNames( )[2], std::string( "_TEXT" ) );
+    QVERIFY( OmfExplorer::RecordSchema::RemoveListEntry( *clonedLnames, QStringLiteral( "names" ), 3 ) );
+    QCOMPARE( static_cast<int>( clonedLnames->As<Omf::OmfLnamesRecord>( )->GetNames( ).size( ) ), 3 );
+
+    // 3. CollectAttachedFixups for LEDATA (record 4) -> followed by FIXUPP (record 5) with 2 fixup subrecords
+    OmfExplorer::RecordLocation const ledataLoc { 0, 0, 4, false, false };
+    auto const spans { OmfExplorer::RecordSchema::CollectAttachedFixups( *doc, ledataLoc, settings ) };
+    QCOMPARE( static_cast<int>( spans.size( ) ), 2 );
+    QCOMPARE( spans[0].byteOffset, std::size_t { 1u } );
+    QCOMPARE( spans[0].byteLength, std::size_t { 2u } );
+    QCOMPARE( spans[1].byteOffset, std::size_t { 4u } );
+    QCOMPARE( spans[1].byteLength, std::size_t { 2u } );
+    QCOMPARE( spans[0].fixuppLocation.recordIndex, 5 );
+}
+
+void TestOmfExplorerCore::TestIndexRenumbererRemoveInsertMove( ) {
+    // Build a module with 2 SEGDEFs referenced by GRPDEF, PUBDEF, and LEDATA
+    Omf::OmfModule mod;
+    mod.AddRecord( std::make_unique<Omf::OmfHeaderRecord>( "REMAP.C", false ) );
+
+    auto lnames { std::make_unique<Omf::OmfLnamesRecord>( false ) };
+    lnames->AddName( "" );
+    lnames->AddName( "_TEXT" );
+    lnames->AddName( "_DATA" );
+    lnames->AddName( "DGROUP" );
+    mod.AddRecord( std::move( lnames ) ); // 1
+
+    auto seg1 { std::make_unique<Omf::OmfSegdefRecord>( false ) };
+    seg1->SetSegmentNameIndex( Omf::NameIndex { 2u } );
+    seg1->SetSegmentLength( 16u );
+    mod.AddRecord( std::move( seg1 ) ); // 2 -> SegmentIndex 1
+
+    auto seg2 { std::make_unique<Omf::OmfSegdefRecord>( false ) };
+    seg2->SetSegmentNameIndex( Omf::NameIndex { 3u } );
+    seg2->SetSegmentLength( 32u );
+    mod.AddRecord( std::move( seg2 ) ); // 3 -> SegmentIndex 2
+
+    auto grp { std::make_unique<Omf::OmfGrpdefRecord>( Omf::NameIndex { 4u } ) };
+    grp->AddComponent( Omf::OmfGrpdefRecord::Component { 0xFFu, Omf::SegmentIndex { 2u } } );
+    mod.AddRecord( std::move( grp ) ); // 4
+
+    auto led { std::make_unique<Omf::OmfLedataRecord>( Omf::SegmentIndex { 2u }, 0u, std::vector<std::byte> { std::byte { 0x42 } }, false ) };
+    mod.AddRecord( std::move( led ) ); // 5
+
+    mod.AddRecord( std::make_unique<Omf::OmfModendRecord>( false ) ); // 6
+
+    Omf::OmfFile file;
+    file.AddModule( std::move( mod ) );
+    auto doc { OmfExplorer::OmfDocument::FromOmfFile( QStringLiteral( "remap.obj" ), std::move( file ) ) };
+
+    // 1. Move SEGDEF #2 (record 3) before SEGDEF #1 (record 2): old Seg#2 becomes Seg#1
+    auto const movePlan { OmfExplorer::IndexRenumberer::PlanForMove( doc->GetFile( ).GetModules( )[0], 3u, 2u ) };
+    QVERIFY( movePlan.has_value( ) );
+    QVERIFY( movePlan->HasAnyChanges( ) );
+    QCOMPARE( movePlan->updatedRefCount, 2 ); // GRPDEF + LEDATA
+
+    auto& stack { doc->GetUndoStack( ) };
+    stack.BeginMacro( QStringLiteral( "Move SEGDEF + Renumber" ) );
+    stack.Push( std::make_unique<OmfExplorer::MoveRecordCommand>( doc.get( ), 0, 3, 2, QStringLiteral( "Move SEGDEF" ) ) );
+    OmfExplorer::IndexRenumberer::ApplyPlan( *doc, 0, 0, *movePlan );
+    stack.EndMacro( );
+
+    QCOMPARE( doc->GetFile( ).GetModules( )[0].GetRecords( )[4]->As<Omf::OmfGrpdefRecord>( )->GetComponents( )[0].segmentIndex.value, std::uint16_t { 1u } );
+    QCOMPARE( doc->GetFile( ).GetModules( )[0].GetRecords( )[5]->As<Omf::OmfLedataRecord>( )->GetSegmentIndex( ).value, std::uint16_t { 1u } );
+
+    // Undo restores Seg#2 cleanly
+    stack.Undo( );
+    QCOMPARE( doc->GetFile( ).GetModules( )[0].GetRecords( )[4]->As<Omf::OmfGrpdefRecord>( )->GetComponents( )[0].segmentIndex.value, std::uint16_t { 2u } );
+    QCOMPARE( doc->GetFile( ).GetModules( )[0].GetRecords( )[5]->As<Omf::OmfLedataRecord>( )->GetSegmentIndex( ).value, std::uint16_t { 2u } );
+
+    // 2. Insert a new SEGDEF at record 2 -> shifts old Seg#1 -> Seg#2, old Seg#2 -> Seg#3
+    auto newSeg { std::make_unique<Omf::OmfSegdefRecord>( false ) };
+    auto const insPlan { OmfExplorer::IndexRenumberer::PlanForInsert( doc->GetFile( ).GetModules( )[0], 2u, *newSeg ) };
+    QVERIFY( insPlan.has_value( ) );
+    QVERIFY( insPlan->HasAnyChanges( ) );
+
+    stack.BeginMacro( QStringLiteral( "Insert SEGDEF + Renumber" ) );
+    OmfExplorer::IndexRenumberer::ApplyPlan( *doc, 0, 0, *insPlan );
+    stack.Push( std::make_unique<OmfExplorer::InsertRecordCommand>( doc.get( ), 0, 2, std::move( newSeg ), QStringLiteral( "Insert SEGDEF" ) ) );
+    stack.EndMacro( );
+
+    QCOMPARE( doc->GetFile( ).GetModules( )[0].GetRecords( )[6]->As<Omf::OmfLedataRecord>( )->GetSegmentIndex( ).value, std::uint16_t { 3u } );
+
+    // 3. Remove the inserted SEGDEF at record 2 -> shifts Seg#3 back to Seg#2
+    auto const remPlan { OmfExplorer::IndexRenumberer::PlanForRemove( doc->GetFile( ).GetModules( )[0], 2u ) };
+    QVERIFY( remPlan.has_value( ) );
+    QVERIFY( remPlan->HasAnyChanges( ) );
+
+    stack.BeginMacro( QStringLiteral( "Remove SEGDEF + Renumber" ) );
+    stack.Push( std::make_unique<OmfExplorer::RemoveRecordCommand>( doc.get( ), 0, 2, QStringLiteral( "Remove SEGDEF" ) ) );
+    OmfExplorer::IndexRenumberer::ApplyPlan( *doc, 0, 0, *remPlan );
+    stack.EndMacro( );
+
+    QCOMPARE( doc->GetFile( ).GetModules( )[0].GetRecords( )[5]->As<Omf::OmfLedataRecord>( )->GetSegmentIndex( ).value, std::uint16_t { 2u } );
+}
+
+void TestOmfExplorerCore::TestIntegrityValidatorDiagnostics( ) {
+    // Construct a deliberately broken module to trigger MOD001, MOD002, FIX001, IDX001, IDX002, ORD001
+    Omf::OmfModule broken;
+    // Missing THEADR/LHEADR -> MOD001
+    // Orphaned FIXUPP with a FixupSubrecord (not preceded by LEDATA/LIDATA/COMDAT) -> FIX001
+    auto orphanFixupp { std::make_unique<Omf::OmfFixuppRecord>( false ) };
+    Omf::OmfFixuppRecord::FixupSubrecord orphanSub;
+    orphanSub.location                    = Omf::FixupLocationType::Offset16;
+    orphanSub.dataRecordOffset            = 0u;
+    orphanSub.target.frameMethodOrThread  = static_cast<std::uint8_t>( Omf::FrameMethod::TargetSeg );
+    orphanSub.target.targetMethodOrThread = static_cast<std::uint8_t>( Omf::TargetMethod::SegmentNoDisp );
+    orphanSub.target.targetDatum          = 1u; // also forward-references SEGDEF #1 -> ORD001
+    orphanFixupp->AddSubrecord( orphanSub );
+    broken.AddRecord( std::move( orphanFixupp ) );
+    // SEGDEF referencing NameIndex #99 (out of range) -> IDX001
+    auto badSeg { std::make_unique<Omf::OmfSegdefRecord>( false ) };
+    badSeg->SetSegmentNameIndex( Omf::NameIndex { 99u } );
+    broken.AddRecord( std::move( badSeg ) );
+    // LEDATA referencing SegmentIndex #5 (out of range) -> IDX002
+    broken.AddRecord( std::make_unique<Omf::OmfLedataRecord>( Omf::SegmentIndex { 5u }, 0u, std::vector<std::byte> { std::byte { 0x90 } }, false ) );
+    // Missing MODEND -> MOD002
+
+    Omf::OmfFile file;
+    file.AddModule( std::move( broken ) );
+    auto doc { OmfExplorer::OmfDocument::FromOmfFile( QStringLiteral( "broken.obj" ), std::move( file ) ) };
+
+    OmfExplorer::DisplaySettings settings;
+    auto const diags { OmfExplorer::IntegrityValidator::ValidateDocument( *doc, 0, settings ) };
+
+    auto hasCode = [&]( QString const& code ) -> bool {
+        for ( auto const& d : diags ) {
+            if ( d.code == code ) {
+                return true;
+            }
+        }
+        return false;
+    };
+
+    QVERIFY( hasCode( QStringLiteral( "MOD001" ) ) );
+    QVERIFY( hasCode( QStringLiteral( "MOD002" ) ) );
+    QVERIFY( hasCode( QStringLiteral( "FIX001" ) ) );
+    QVERIFY( hasCode( QStringLiteral( "IDX001" ) ) );
+    QVERIFY( hasCode( QStringLiteral( "IDX002" ) ) );
+    QVERIFY( hasCode( QStringLiteral( "ORD001" ) ) );
+
+    // Verify clean module produces 0 diagnostics
+    Omf::OmfFile cleanFile;
+    cleanFile.AddModule( MakeProviderModule( ) );
+    std::vector<std::byte> const cleanBytes { cleanFile.SerializeToMemory( ) };
+    auto cleanDoc { OmfExplorer::OmfDocument::FromOmfFile( QStringLiteral( "clean.obj" ), Omf::OmfFile::LoadFromMemory( cleanBytes ), cleanBytes ) };
+    auto const cleanDiags { OmfExplorer::IntegrityValidator::ValidateDocument( *cleanDoc, 0, settings ) };
+    QCOMPARE( static_cast<int>( cleanDiags.size( ) ), 0 );
+}
+
+void TestOmfExplorerCore::TestSaveRoundTripAndChecksumRepair( ) {
+    QTemporaryDir tempDir;
+    QVERIFY( tempDir.isValid( ) );
+
+    // Create a .LIB with 1 module, corrupt one record's checksum byte in raw file, load with WarnCallback
+    Omf::OmfFile lib { Omf::OmfFile::CreateEmptyLib( 32u, true ) };
+    lib.AddModule( MakeProviderModule( ) );
+    std::vector<std::byte> bytes { lib.SerializeToMemory( ) };
+
+    // Corrupt THEADR checksum byte (THEADR starts at offset 32: [0x80][lenLo][lenHi][payload...][checksum])
+    std::uint16_t const theadrLen {
+        static_cast<std::uint16_t>(
+            static_cast<std::uint8_t>( bytes[33] ) |
+            ( static_cast<std::uint8_t>( bytes[34] ) << 8 )
+        )
+    };
+    std::size_t const chksumPos { 32u + 3u + static_cast<std::size_t>( theadrLen ) - 1u };
+    bytes[chksumPos] = static_cast<std::byte>( static_cast<std::uint8_t>( bytes[chksumPos] ) ^ 0x55u );
+
+    QString const libPath { tempDir.filePath( QStringLiteral( "corrupt.lib" ) ) };
+    {
+        QFile f( libPath );
+        QVERIFY( f.open( QIODevice::WriteOnly ) );
+        QCOMPARE( f.write( reinterpret_cast<char const*>( bytes.data( ) ), static_cast<qint64>( bytes.size( ) ) ), static_cast<qint64>( bytes.size( ) ) );
+    }
+
+    auto doc { OmfExplorer::OmfDocument::LoadFromFile( libPath, Omf::ChecksumValidation::WarnCallback ) };
+    QVERIFY( !doc->GetLoadChecksumWarnings( ).empty( ) );
+
+    // IntegrityValidator must report CHK001
+    OmfExplorer::DisplaySettings settings;
+    auto const diagsBefore { OmfExplorer::IntegrityValidator::ValidateDocument( *doc, 0, settings ) };
+    bool foundChk001 { false };
+    for ( auto const& d : diagsBefore ) {
+        if ( d.code == QStringLiteral( "CHK001" ) ) {
+            foundChk001 = true;
+            break;
+        }
+    }
+    QVERIFY( foundChk001 );
+
+    // Edit PUBDEF symbol name via UndoStack and save with ChecksumPolicy::RepairAll
+    OmfExplorer::RecordLocation const pubLoc { 0, 0, 4, false, false };
+    auto pubClone { doc->GetRecordAt( pubLoc )->Clone( ) };
+    auto syms { pubClone->As<Omf::OmfPubdefRecord>( )->GetSymbols( ) };
+    syms[0].name = "_renamed_export";
+    pubClone->As<Omf::OmfPubdefRecord>( )->SetSymbols( std::move( syms ) );
+    doc->GetUndoStack( ).Push( std::make_unique<OmfExplorer::ModifyRecordCommand>( doc.get( ), pubLoc, std::move( pubClone ), QStringLiteral( "Rename PUBDEF" ) ) );
+    QVERIFY( doc->IsDirty( ) );
+
+    QString const savedPath { tempDir.filePath( QStringLiteral( "repaired.lib" ) ) };
+    doc->SaveToFile( savedPath, Omf::ChecksumPolicy::RepairAll );
+    QVERIFY( !doc->IsDirty( ) );
+    QVERIFY( doc->GetLoadChecksumWarnings( ).empty( ) );
+
+    // Reloaded .LIB must have 0 diagnostics AND rebuilt hashed dictionary containing _renamed_export
+    auto const diagsAfter { OmfExplorer::IntegrityValidator::ValidateDocument( *doc, 0, settings ) };
+    QCOMPARE( static_cast<int>( diagsAfter.size( ) ), 0 );
+
+    auto const lookup { Omf::OmfFile::LookupMsLibDictionary( doc->GetFile( ).GetTrailingLibraryDictionary( ), "_renamed_export" ) };
+    QVERIFY( lookup.has_value( ) );
 }
 
 QTEST_GUILESS_MAIN( TestOmfExplorerCore )

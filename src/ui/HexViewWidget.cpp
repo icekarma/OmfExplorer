@@ -1,27 +1,39 @@
 #include "ui/HexViewWidget.h"
 
+#include "core/UndoCommands.h"
+
 #include <cstddef>
 #include <cstdint>
 
 #include <algorithm>
+#include <exception>
+#include <limits>
 #include <string>
 #include <utility>
 #include <variant>
 
 #include <QButtonGroup>
+#include <QCheckBox>
 #include <QFontDatabase>
 #include <QFontMetrics>
 #include <QHBoxLayout>
+#include <QKeyEvent>
 #include <QLabel>
+#include <QMessageBox>
+#include <QMouseEvent>
 #include <QPainter>
 #include <QPalette>
+#include <QPushButton>
 #include <QRadioButton>
 #include <QScrollBar>
+#include <QToolTip>
 #include <QVBoxLayout>
 
 namespace OmfExplorer {
 
     namespace {
+
+        constexpr std::size_t kInvalidByteIdx { std::numeric_limits<std::size_t>::max( ) };
 
         QString DecodeHexGutterByte( std::byte const b, Omf::CodePage const cp ) {
             unsigned char const v { static_cast<unsigned char>( b ) };
@@ -31,6 +43,22 @@ namespace OmfExplorer {
             char const ch { static_cast<char>( v ) };
             QString const decoded { DecodeToQString( std::string_view( &ch, 1u ), cp ) };
             return decoded.isEmpty( ) ? QStringLiteral( "." ) : decoded;
+        }
+
+        int HexKeyToNibble( int const key ) noexcept {
+            if ( ( key >= Qt::Key_0 ) && ( key <= Qt::Key_9 ) ) { return key - Qt::Key_0; }
+            if ( ( key >= Qt::Key_A ) && ( key <= Qt::Key_F ) ) { return 10 + ( key - Qt::Key_A ); }
+            return -1;
+        }
+
+        // Returns byte offset of the actual enumerated data bytes inside an LEDATA/LIDATA payload
+        std::size_t ComputeDataStartInPayload( Omf::OmfRecord const& rec ) noexcept {
+            if ( auto const* led { rec.As<Omf::OmfLedataRecord>( ) }; led ) {
+                std::size_t const idxBytes { ( led->GetSegmentIndex( ).value <= 0x7Fu ) ? 1u : 2u };
+                std::size_t const offBytes { led->Is32Bit( ) ? 4u : 2u };
+                return idxBytes + offBytes;
+            }
+            return 0u;
         }
 
     } // anonymous namespace
@@ -53,6 +81,8 @@ namespace OmfExplorer {
 
         viewport( )->setBackgroundRole( QPalette::Base );
         viewport( )->setAutoFillBackground( true );
+        viewport( )->setMouseTracking( true );
+        setFocusPolicy( Qt::StrongFocus );
         setVerticalScrollBarPolicy( Qt::ScrollBarAsNeeded );
         setHorizontalScrollBarPolicy( Qt::ScrollBarAsNeeded );
         _UpdateScrollbars( );
@@ -65,22 +95,36 @@ namespace OmfExplorer {
         bool const             checksumValid
     ) {
         _bytes          = std::move( bytes );
+        _originalBytes  = _bytes;
         _baseOffset     = baseOffset;
         _highlightFrame = highlightFrame;
         _checksumValid  = checksumValid;
+        _cursorByte     = 0u;
+        _lowNibble      = false;
         verticalScrollBar( )->setValue( 0 );
         horizontalScrollBar( )->setValue( 0 );
         _UpdateScrollbars( );
+        viewport( )->update( );
+        emit PendingEditsChanged( false );
+    }
+
+    void HexViewWidget::SetHighlightSpans( std::vector<HexHighlightSpan> spans ) {
+        _highlightSpans = std::move( spans );
         viewport( )->update( );
     }
 
     void HexViewWidget::Clear( ) {
         _bytes.clear( );
+        _originalBytes.clear( );
+        _highlightSpans.clear( );
         _baseOffset     = 0u;
         _highlightFrame = false;
         _checksumValid  = true;
+        _cursorByte     = 0u;
+        _lowNibble      = false;
         _UpdateScrollbars( );
         viewport( )->update( );
+        emit PendingEditsChanged( false );
     }
 
     void HexViewWidget::SetCodePage( Omf::CodePage const codePage ) {
@@ -89,6 +133,54 @@ namespace OmfExplorer {
         }
         _codePage = codePage;
         viewport( )->update( );
+    }
+
+    void HexViewWidget::SetEditable( bool const editable ) {
+        if ( _editable == editable ) {
+            return;
+        }
+        _editable  = editable;
+        _lowNibble = false;
+        viewport( )->update( );
+    }
+
+    void HexViewWidget::RevertEdits( ) {
+        _bytes      = _originalBytes;
+        _cursorByte = std::min( _cursorByte, _bytes.empty( ) ? 0u : ( _bytes.size( ) - 1u ) );
+        _lowNibble  = false;
+        _UpdateScrollbars( );
+        viewport( )->update( );
+        emit PendingEditsChanged( false );
+    }
+
+    void HexViewWidget::InsertByteAtCursor( std::byte const value ) {
+        if ( !_editable ) {
+            return;
+        }
+        std::size_t const pos { std::min( _cursorByte, _bytes.size( ) ) };
+        _bytes.insert( _bytes.begin( ) + static_cast<std::ptrdiff_t>( pos ), value );
+        _cursorByte = pos;
+        _lowNibble  = false;
+        _UpdateScrollbars( );
+        _EnsureCursorVisible( );
+        viewport( )->update( );
+        emit PendingEditsChanged( HasPendingEdits( ) );
+    }
+
+    void HexViewWidget::DeleteByteAtCursor( ) {
+        if ( !_editable || _bytes.empty( ) ) {
+            return;
+        }
+        std::size_t const pos { std::min( _cursorByte, _bytes.size( ) - 1u ) };
+        _bytes.erase( _bytes.begin( ) + static_cast<std::ptrdiff_t>( pos ) );
+        if ( _cursorByte >= _bytes.size( ) && !_bytes.empty( ) ) {
+            _cursorByte = _bytes.size( ) - 1u;
+        }
+        _lowNibble = false;
+        _UpdateScrollbars( );
+        _EnsureCursorVisible( );
+        viewport( )->update( );
+        emit PendingEditsChanged( HasPendingEdits( ) );
     }
 
     int HexViewWidget::_RowHeight( ) const noexcept {
@@ -108,15 +200,186 @@ namespace OmfExplorer {
         verticalScrollBar( )->setPageStep( visibleRows );
         verticalScrollBar( )->setRange( 0, std::max( 0, totalRows - visibleRows ) );
 
-        // 8 offset + 3 sep + 16*3 hex + 2 mid-gap + 2 sep + 16 ascii = ~80 chars
         int const contentWidth { _charWidth * 82 };
         horizontalScrollBar( )->setPageStep( viewport( )->width( ) );
         horizontalScrollBar( )->setRange( 0, std::max( 0, contentWidth - viewport( )->width( ) ) );
     }
 
+    void HexViewWidget::_EnsureCursorVisible( ) {
+        if ( _bytes.empty( ) ) {
+            return;
+        }
+        int const cursorRow   { static_cast<int>( _cursorByte / kBytesPerRow ) };
+        int const firstRow    { verticalScrollBar( )->value( ) };
+        int const visibleRows { std::max( 1, viewport( )->height( ) / _RowHeight( ) ) };
+        if ( cursorRow < firstRow ) {
+            verticalScrollBar( )->setValue( cursorRow );
+        } else if ( cursorRow >= ( firstRow + visibleRows ) ) {
+            verticalScrollBar( )->setValue( cursorRow - visibleRows + 1 );
+        }
+    }
+
+    std::size_t HexViewWidget::_HitTestByteIndex( QPoint const& pos ) const noexcept {
+        if ( _bytes.empty( ) ) {
+            return kInvalidByteIdx;
+        }
+        int const row { verticalScrollBar( )->value( ) + ( pos.y( ) / _RowHeight( ) ) };
+        if ( ( row < 0 ) || ( row >= _TotalRows( ) ) ) {
+            return kInvalidByteIdx;
+        }
+        int const xShift     { -horizontalScrollBar( )->value( ) };
+        int const xOffsetCol { xShift + _charWidth };
+        int const xHexCol    { xOffsetCol + ( _charWidth * 11 ) };
+        int const xAsciiCol  { xHexCol + ( _charWidth * 51 ) };
+
+        for ( std::size_t col { }; col < kBytesPerRow; ++col ) {
+            int const extraGap { ( col >= 8u ) ? _charWidth : 0 };
+            int const xByte    { xHexCol + static_cast<int>( col * 3u ) * _charWidth + extraGap };
+            int const xAscii   { xAsciiCol + static_cast<int>( col ) * _charWidth };
+            bool const inHex   { ( pos.x( ) >= ( xByte - 2 ) ) && ( pos.x( ) < ( xByte + ( _charWidth * 2 ) + 2 ) ) };
+            bool const inAscii { ( pos.x( ) >= xAscii ) && ( pos.x( ) < ( xAscii + _charWidth ) ) };
+            if ( inHex || inAscii ) {
+                std::size_t const idx { static_cast<std::size_t>( row ) * kBytesPerRow + col };
+                return ( idx < _bytes.size( ) ) ? idx : kInvalidByteIdx;
+            }
+        }
+        return kInvalidByteIdx;
+    }
+
+    QString HexViewWidget::_TooltipForByte( std::size_t const byteIdx ) const {
+        if ( byteIdx == kInvalidByteIdx ) {
+            return { };
+        }
+        for ( auto const& span : _highlightSpans ) {
+            if ( ( byteIdx >= span.start ) && ( byteIdx < ( span.start + span.length ) ) ) {
+                return span.tooltip;
+            }
+        }
+        return { };
+    }
+
     void HexViewWidget::resizeEvent( QResizeEvent* const event ) {
         QAbstractScrollArea::resizeEvent( event );
         _UpdateScrollbars( );
+    }
+
+    void HexViewWidget::mousePressEvent( QMouseEvent* const event ) {
+        if ( event->button( ) == Qt::LeftButton ) {
+            if ( std::size_t const idx { _HitTestByteIndex( event->pos( ) ) }; idx != kInvalidByteIdx ) {
+                _cursorByte = idx;
+                _lowNibble  = false;
+                setFocus( );
+                viewport( )->update( );
+            }
+        }
+        QAbstractScrollArea::mousePressEvent( event );
+    }
+
+    void HexViewWidget::mouseMoveEvent( QMouseEvent* const event ) {
+        std::size_t const idx { _HitTestByteIndex( event->pos( ) ) };
+        QString const     tip { _TooltipForByte( idx ) };
+        if ( !tip.isEmpty( ) ) {
+            QToolTip::showText( event->globalPosition( ).toPoint( ), tip, this );
+        } else {
+            QToolTip::hideText( );
+        }
+        QAbstractScrollArea::mouseMoveEvent( event );
+    }
+
+    void HexViewWidget::keyPressEvent( QKeyEvent* const event ) {
+        if ( !_editable ) {
+            QAbstractScrollArea::keyPressEvent( event );
+            return;
+        }
+
+        if ( event->key( ) == Qt::Key_Insert ) {
+            InsertByteAtCursor( std::byte { 0x00 } );
+            return;
+        }
+        if ( ( event->key( ) == Qt::Key_Delete ) || ( event->key( ) == Qt::Key_Backspace ) ) {
+            if ( ( event->key( ) == Qt::Key_Backspace ) && ( _cursorByte > 0u ) ) {
+                --_cursorByte;
+            }
+            DeleteByteAtCursor( );
+            return;
+        }
+
+        if ( _bytes.empty( ) ) {
+            if ( int const nib { HexKeyToNibble( event->key( ) ) }; nib >= 0 ) {
+                _bytes.push_back( static_cast<std::byte>( nib << 4u ) );
+                _cursorByte = 0u;
+                _lowNibble  = true;
+                _UpdateScrollbars( );
+                viewport( )->update( );
+                emit PendingEditsChanged( HasPendingEdits( ) );
+                return;
+            }
+            QAbstractScrollArea::keyPressEvent( event );
+            return;
+        }
+
+        switch ( event->key( ) ) {
+            case Qt::Key_Left:
+                if ( _cursorByte > 0u ) { --_cursorByte; }
+                _lowNibble = false;
+                _EnsureCursorVisible( );
+                viewport( )->update( );
+                return;
+            case Qt::Key_Right:
+                if ( ( _cursorByte + 1u ) < _bytes.size( ) ) { ++_cursorByte; }
+                _lowNibble = false;
+                _EnsureCursorVisible( );
+                viewport( )->update( );
+                return;
+            case Qt::Key_Up:
+                if ( _cursorByte >= kBytesPerRow ) { _cursorByte -= kBytesPerRow; }
+                _lowNibble = false;
+                _EnsureCursorVisible( );
+                viewport( )->update( );
+                return;
+            case Qt::Key_Down:
+                _cursorByte = std::min( _bytes.size( ) - 1u, _cursorByte + kBytesPerRow );
+                _lowNibble = false;
+                _EnsureCursorVisible( );
+                viewport( )->update( );
+                return;
+            case Qt::Key_Home:
+                _cursorByte = 0u;
+                _lowNibble  = false;
+                _EnsureCursorVisible( );
+                viewport( )->update( );
+                return;
+            case Qt::Key_End:
+                _cursorByte = _bytes.size( ) - 1u;
+                _lowNibble  = false;
+                _EnsureCursorVisible( );
+                viewport( )->update( );
+                return;
+            default:
+                break;
+        }
+
+        if ( int const nib { HexKeyToNibble( event->key( ) ) }; nib >= 0 ) {
+            std::uint8_t cur { static_cast<std::uint8_t>( _bytes[_cursorByte] ) };
+            if ( !_lowNibble ) {
+                cur = static_cast<std::uint8_t>( ( nib << 4u ) | ( cur & 0x0Fu ) );
+                _bytes[_cursorByte] = static_cast<std::byte>( cur );
+                _lowNibble          = true;
+            } else {
+                cur = static_cast<std::uint8_t>( ( cur & 0xF0u ) | nib );
+                _bytes[_cursorByte] = static_cast<std::byte>( cur );
+                _lowNibble          = false;
+                if ( ( _cursorByte + 1u ) < _bytes.size( ) ) {
+                    ++_cursorByte;
+                }
+            }
+            _EnsureCursorVisible( );
+            viewport( )->update( );
+            emit PendingEditsChanged( HasPendingEdits( ) );
+            return;
+        }
+
+        QAbstractScrollArea::keyPressEvent( event );
     }
 
     void HexViewWidget::paintEvent( QPaintEvent* const /*event*/ ) {
@@ -126,7 +389,12 @@ namespace OmfExplorer {
         QPalette const& pal { palette( ) };
         if ( _bytes.empty( ) ) {
             painter.setPen( pal.color( QPalette::PlaceholderText ) );
-            painter.drawText( viewport( )->rect( ), Qt::AlignCenter, QStringLiteral( "No byte data to display" ) );
+            painter.drawText(
+                viewport( )->rect( ),
+                Qt::AlignCenter,
+                _editable ? QStringLiteral( "Empty payload — press Insert or type hex digits to add bytes" )
+                          : QStringLiteral( "No byte data to display" )
+            );
             return;
         }
 
@@ -143,23 +411,34 @@ namespace OmfExplorer {
 
         QColor const offsetColor { pal.color( QPalette::PlaceholderText ) };
         QColor const normalColor { pal.color( QPalette::Text ) };
-        QColor const headerBg    { QColor( 60, 120, 216, 48 ) };
-        QColor const chksumOkBg  { QColor( 46, 160, 67,  48 ) };
-        QColor const chksumBadBg { QColor( 220, 53, 69,  80 ) };
+        QColor const headerBg    { QColor(  60, 120, 216,  48 ) };
+        QColor const chksumOkBg  { QColor(  46, 160,  67,  48 ) };
+        QColor const chksumBadBg { QColor( 220,  53,  69,  80 ) };
+        QColor const fixupBg     { QColor( 147,  51, 234,  55 ) };
+        QColor const modifiedBg  { QColor( 245, 158,  11,  75 ) };
+        QColor const cursorBg    { pal.color( QPalette::Highlight ) };
+        QColor const cursorFg    { pal.color( QPalette::HighlightedText ) };
 
         std::size_t const byteCount { _bytes.size( ) };
+
+        auto isFixupByte = [this]( std::size_t const idx ) noexcept -> bool {
+            for ( auto const& span : _highlightSpans ) {
+                if ( ( idx >= span.start ) && ( idx < ( span.start + span.length ) ) ) {
+                    return true;
+                }
+            }
+            return false;
+        };
 
         for ( int row { firstRow }; row < lastRow; ++row ) {
             int const         yTop      { ( row - firstRow ) * _RowHeight( ) };
             int const         yBaseline { yTop + ascent + 1 };
             std::size_t const rowStart  { static_cast<std::size_t>( row ) * kBytesPerRow };
 
-            // Offset gutter
             QString const offsetStr { QStringLiteral( "%1:" ).arg( _baseOffset + rowStart, 8, 16, QLatin1Char( '0' ) ).toUpper( ) };
             painter.setPen( offsetColor );
             painter.drawText( xOffsetCol, yBaseline, offsetStr );
 
-            // Hex & text columns
             for ( std::size_t col { }; col < kBytesPerRow; ++col ) {
                 std::size_t const idx { rowStart + col };
                 if ( idx >= byteCount ) {
@@ -170,15 +449,25 @@ namespace OmfExplorer {
                 int const xByte    { xHexCol + static_cast<int>( col * 3u ) * _charWidth + extraGap };
                 int const xAscii   { xAsciiCol + static_cast<int>( col ) * _charWidth };
 
-                if ( _highlightFrame ) {
+                bool const isCursor   { _editable && ( idx == _cursorByte ) };
+                bool const isModified { ( idx >= _originalBytes.size( ) ) || ( _bytes[idx] != _originalBytes[idx] ) };
+
+                if ( isCursor ) {
+                    painter.fillRect( xByte - 2, yTop, ( _charWidth * 2 ) + 4, _RowHeight( ), cursorBg );
+                    painter.fillRect( xAscii,    yTop, _charWidth,              _RowHeight( ), cursorBg );
+                } else if ( isModified ) {
+                    painter.fillRect( xByte - 2, yTop, ( _charWidth * 2 ) + 4, _RowHeight( ), modifiedBg );
+                } else if ( _highlightFrame ) {
                     if ( idx < 3u ) {
                         painter.fillRect( xByte - 2, yTop, ( _charWidth * 2 ) + 4, _RowHeight( ), headerBg );
                     } else if ( idx == ( byteCount - 1u ) ) {
                         painter.fillRect( xByte - 2, yTop, ( _charWidth * 2 ) + 4, _RowHeight( ), _checksumValid ? chksumOkBg : chksumBadBg );
                     }
+                } else if ( isFixupByte( idx ) ) {
+                    painter.fillRect( xByte - 2, yTop, ( _charWidth * 2 ) + 4, _RowHeight( ), fixupBg );
                 }
 
-                painter.setPen( normalColor );
+                painter.setPen( isCursor ? cursorFg : normalColor );
                 QString const hexStr { QStringLiteral( "%1" ).arg( static_cast<unsigned>( _bytes[idx] ), 2, 16, QLatin1Char( '0' ) ).toUpper( ) };
                 painter.drawText( xByte, yBaseline, hexStr );
                 painter.drawText( xAscii, yBaseline, DecodeHexGutterByte( _bytes[idx], _codePage ) );
@@ -190,8 +479,9 @@ namespace OmfExplorer {
     // HexDockWidget
     //=========================================================================
 
-    HexDockWidget::HexDockWidget( QWidget* const parent ):
-        QWidget { parent }
+    HexDockWidget::HexDockWidget( OmfWorkspace* const workspace, QWidget* const parent ):
+        QWidget    { parent    },
+        _workspace { workspace }
     {
         auto* const mainLayout { new QVBoxLayout( this ) };
         mainLayout->setContentsMargins( 4, 4, 4, 4 );
@@ -209,13 +499,25 @@ namespace OmfExplorer {
         _modeGroup->addButton( _framedRadio,   static_cast<int>( ViewMode::FramedRecord     ) );
         _modeGroup->addButton( _expandedRadio, static_cast<int>( ViewMode::ExpandedIterated ) );
 
+        _editModeCheck = new QCheckBox( QStringLiteral( "Edit Hex" ), this );
+        _insertByteBtn = new QPushButton( QStringLiteral( "+ Byte" ), this );
+        _deleteByteBtn = new QPushButton( QStringLiteral( "- Byte" ), this );
+        _applyBtn      = new QPushButton( QStringLiteral( "Apply (Re-parse)" ), this );
+        _revertBtn     = new QPushButton( QStringLiteral( "Revert" ), this );
+
         _statusLabel = new QLabel( QStringLiteral( "No selection" ), this );
         _statusLabel->setTextInteractionFlags( Qt::TextSelectableByMouse );
 
         barLayout->addWidget( _payloadRadio );
         barLayout->addWidget( _framedRadio );
         barLayout->addWidget( _expandedRadio );
-        barLayout->addSpacing( 12 );
+        barLayout->addSpacing( 10 );
+        barLayout->addWidget( _editModeCheck );
+        barLayout->addWidget( _insertByteBtn );
+        barLayout->addWidget( _deleteByteBtn );
+        barLayout->addWidget( _applyBtn );
+        barLayout->addWidget( _revertBtn );
+        barLayout->addSpacing( 10 );
         barLayout->addWidget( _statusLabel, 1 );
         mainLayout->addLayout( barLayout );
 
@@ -226,9 +528,25 @@ namespace OmfExplorer {
             _mode = static_cast<ViewMode>( id );
             _RefreshView( );
         } );
+        connect( _editModeCheck, &QCheckBox::toggled, this, [this]( bool const checked ) {
+            if ( checked && ( _mode != ViewMode::Payload ) ) {
+                _mode = ViewMode::Payload;
+                _payloadRadio->setChecked( true );
+                _RefreshView( );
+            }
+            _UpdateEditControls( );
+        } );
+        connect( _insertByteBtn, &QPushButton::clicked, this, [this]( ) { _hexView->InsertByteAtCursor( ); } );
+        connect( _deleteByteBtn, &QPushButton::clicked, this, [this]( ) { _hexView->DeleteByteAtCursor( ); } );
+        connect( _applyBtn,      &QPushButton::clicked, this, &HexDockWidget::_OnApplyHexEdits  );
+        connect( _revertBtn,     &QPushButton::clicked, this, &HexDockWidget::_OnRevertHexEdits );
+        connect( _hexView,       &HexViewWidget::PendingEditsChanged, this, [this]( bool ) { _UpdateEditControls( ); } );
+
+        _UpdateEditControls( );
     }
 
     void HexDockWidget::ShowRecord(
+        RecordLocation const&       location,
         Omf::OmfRecord const* const record,
         std::size_t const           fileOffset,
         DisplaySettings const&      settings
@@ -238,19 +556,37 @@ namespace OmfExplorer {
             return;
         }
 
+        _location   = location;
+        _recordType = record->GetRecordType( );
         _hexView->SetCodePage( settings.codePage );
         _isRecordMode = true;
         _baseOffset   = fileOffset;
 
-        Omf::RecordType const rt      { record->GetRecordType( ) };
-        bool const            isMsLib { ( rt == Omf::RecordType::MsLibHeader ) || ( rt == Omf::RecordType::MsLibEnd ) };
+        bool const isMsLib { ( _recordType == Omf::RecordType::MsLibHeader ) || ( _recordType == Omf::RecordType::MsLibEnd ) };
         _checksumValid = isMsLib || record->HasValidChecksum( );
 
         auto const rawPayload { record->GetRawPayload( ) };
         _payloadBytes.assign( rawPayload.begin( ), rawPayload.end( ) );
         _framedBytes = record->SerializeRecord( Omf::ChecksumPolicy::PreserveOriginal );
 
-        // Check for LIDATA / RIDATA / PIDATA / iterated COMDAT
+        // Build FIXUPP highlight spans for LEDATA records
+        _payloadFixupSpans.clear( );
+        if ( ( _workspace != nullptr ) && ( record->As<Omf::OmfLedataRecord>( ) != nullptr ) ) {
+            if ( OmfDocument const* const doc { _workspace->GetDocument( location.documentIndex ) }; doc != nullptr ) {
+                std::size_t const dataStart { ComputeDataStartInPayload( *record ) };
+                auto const        fixups    { RecordSchema::CollectAttachedFixups( *doc, location, settings ) };
+                for ( auto const& f : fixups ) {
+                    _payloadFixupSpans.push_back( HexHighlightSpan {
+                        dataStart + f.byteOffset,
+                        f.byteLength,
+                        QStringLiteral( "FIXUPP @+0x%1 (%2, %3): %4" )
+                            .arg( f.byteOffset, 4, 16, QLatin1Char( '0' ) ).toUpper( )
+                            .arg( f.locationLabel, f.isSegmentRel ? QStringLiteral( "Seg-Rel" ) : QStringLiteral( "Self-Rel" ), f.targetSummary )
+                    } );
+                }
+            }
+        }
+
         _expandedBytes.clear( );
         _hasExpanded   = false;
         _expandedTrunc = false;
@@ -287,7 +623,7 @@ namespace OmfExplorer {
             _payloadRadio->setChecked( true );
         }
 
-        std::string_view const typeName { GetRecordTypeName( rt ) };
+        std::string_view const typeName { GetRecordTypeName( _recordType ) };
         QString const chksumStatus {
             isMsLib
                 ? QStringLiteral( "Pad=0x%1" ).arg( record->GetOriginalChecksum( ), 2, 16, QLatin1Char( '0' ) ).toUpper( )
@@ -311,6 +647,7 @@ namespace OmfExplorer {
         std::size_t const          baseOffset,
         DisplaySettings const&     settings
     ) {
+        _location = RecordLocation { };
         _hexView->SetCodePage( settings.codePage );
         _isRecordMode  = false;
         _baseOffset    = baseOffset;
@@ -318,6 +655,7 @@ namespace OmfExplorer {
         _payloadBytes.assign( bytes.begin( ), bytes.end( ) );
         _framedBytes.clear( );
         _expandedBytes.clear( );
+        _payloadFixupSpans.clear( );
         _hasExpanded   = false;
         _expandedTrunc = false;
 
@@ -326,15 +664,18 @@ namespace OmfExplorer {
         _payloadRadio->setEnabled( true );
         _framedRadio->setEnabled( false );
         _expandedRadio->setEnabled( false );
+        _editModeCheck->setChecked( false );
 
         _summaryPrefix = title;
         _RefreshView( );
     }
 
     void HexDockWidget::Clear( ) {
+        _location = RecordLocation { };
         _payloadBytes.clear( );
         _framedBytes.clear( );
         _expandedBytes.clear( );
+        _payloadFixupSpans.clear( );
         _hasExpanded   = false;
         _expandedTrunc = false;
         _isRecordMode  = false;
@@ -342,8 +683,10 @@ namespace OmfExplorer {
         _payloadRadio->setEnabled( false );
         _framedRadio->setEnabled( false );
         _expandedRadio->setEnabled( false );
+        _editModeCheck->setChecked( false );
         _statusLabel->setText( QStringLiteral( "No selection" ) );
         _hexView->Clear( );
+        _UpdateEditControls( );
     }
 
     void HexDockWidget::SetCodePage( Omf::CodePage const codePage ) {
@@ -351,10 +694,12 @@ namespace OmfExplorer {
     }
 
     void HexDockWidget::_RefreshView( ) {
-        if ( _mode == ViewMode::FramedRecord && _isRecordMode ) {
+        if ( ( _mode == ViewMode::FramedRecord ) && _isRecordMode ) {
+            _hexView->SetHighlightSpans( { } );
             _hexView->SetData( _framedBytes, _baseOffset, true, _checksumValid );
             _statusLabel->setText( QStringLiteral( "%1 | Framed: %2 byte(s)" ).arg( _summaryPrefix ).arg( _framedBytes.size( ) ) );
-        } else if ( _mode == ViewMode::ExpandedIterated && _hasExpanded ) {
+        } else if ( ( _mode == ViewMode::ExpandedIterated ) && _hasExpanded ) {
+            _hexView->SetHighlightSpans( { } );
             _hexView->SetData( _expandedBytes, 0u, false, true );
             _statusLabel->setText( QStringLiteral( "%1 | Expanded: %2 byte(s)%3" )
                 .arg( _summaryPrefix )
@@ -363,9 +708,81 @@ namespace OmfExplorer {
         } else {
             std::size_t const payloadBase { _isRecordMode ? ( _baseOffset + 3u ) : _baseOffset };
             _hexView->SetData( _payloadBytes, payloadBase, false, true );
-            _statusLabel->setText( QStringLiteral( "%1 | %2 byte(s)" ).arg( _summaryPrefix ).arg( _payloadBytes.size( ) ) );
+            _hexView->SetHighlightSpans( _payloadFixupSpans );
+            _statusLabel->setText( QStringLiteral( "%1 | %2 byte(s)%3" )
+                .arg( _summaryPrefix )
+                .arg( _payloadBytes.size( ) )
+                .arg( _payloadFixupSpans.empty( ) ? QString { } : QStringLiteral( " | %1 FIXUPP span(s)" ).arg( _payloadFixupSpans.size( ) ) ) );
         }
+        _UpdateEditControls( );
+    }
+
+    void HexDockWidget::_UpdateEditControls( ) {
+        bool const canEditRecord { _isRecordMode && _location.IsValid( ) && !_location.isLeading && !_location.isTrailing };
+        _editModeCheck->setEnabled( canEditRecord );
+        bool const editing { canEditRecord && _editModeCheck->isChecked( ) && ( _mode == ViewMode::Payload ) };
+        _hexView->SetEditable( editing );
+        _insertByteBtn->setEnabled( editing );
+        _deleteByteBtn->setEnabled( editing && !_hexView->GetBytes( ).empty( ) );
+        bool const pending { editing && _hexView->HasPendingEdits( ) };
+        _applyBtn->setEnabled( pending );
+        _revertBtn->setEnabled( pending );
+    }
+
+    void HexDockWidget::_OnApplyHexEdits( ) {
+        if ( !_location.IsValid( ) || ( _workspace == nullptr ) ) {
+            return;
+        }
+        OmfDocument* const doc { _workspace->GetDocument( _location.documentIndex ) };
+        if ( doc == nullptr ) {
+            return;
+        }
+
+        auto const& editedBytes { _hexView->GetBytes( ) };
+        std::unique_ptr<Omf::OmfRecord> newRec;
+
+        try {
+            newRec = Omf::OmfFile::ParseRecord( _recordType, editedBytes, 0u, true, _baseOffset );
+        } catch ( Omf::OmfParseException const& ex ) {
+            QMessageBox box( this );
+            box.setIcon( QMessageBox::Warning );
+            box.setWindowTitle( QStringLiteral( "OMF Payload Parse Error" ) );
+            box.setText( QStringLiteral( "Edited payload bytes are not valid for opcode 0x%1:\n\n%2" )
+                .arg( static_cast<unsigned>( _recordType ), 2, 16, QLatin1Char( '0' ) ).toUpper( )
+                .arg( QString::fromUtf8( ex.what( ) ) ) );
+            QPushButton* const keepBtn    { box.addButton( QStringLiteral( "Continue Editing" ),       QMessageBox::AcceptRole      ) };
+            QPushButton* const unknownBtn { box.addButton( QStringLiteral( "Store as Unknown Record" ), QMessageBox::DestructiveRole ) };
+            QPushButton* const revertBtn  { box.addButton( QStringLiteral( "Revert Bytes" ),           QMessageBox::RejectRole      ) };
+            box.setDefaultButton( keepBtn );
+            box.exec( );
+
+            if ( box.clickedButton( ) == revertBtn ) {
+                _hexView->RevertEdits( );
+                return;
+            }
+            if ( box.clickedButton( ) == unknownBtn ) {
+                newRec = std::make_unique<Omf::OmfUnknownRecord>( _recordType, editedBytes );
+            } else {
+                return;
+            }
+        } catch ( std::exception const& ex ) {
+            QMessageBox::warning( this, QStringLiteral( "Hex Edit Failed" ), QString::fromUtf8( ex.what( ) ) );
+            return;
+        }
+
+        if ( !newRec ) {
+            return;
+        }
+
+        doc->GetUndoStack( ).Push(
+            std::make_unique<ModifyRecordCommand>( doc, _location, std::move( newRec ), QStringLiteral( "Edit Raw Hex Payload" ) )
+        );
+        _workspace->NotifyDocumentChanged( _location.documentIndex );
+        emit RecordModified( _location );
+    }
+
+    void HexDockWidget::_OnRevertHexEdits( ) {
+        _hexView->RevertEdits( );
     }
 
 } // namespace OmfExplorer
-

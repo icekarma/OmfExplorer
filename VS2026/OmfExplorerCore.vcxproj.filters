@@ -11,18 +11,26 @@
     </Filter>
   </ItemGroup>
   <ItemGroup>
+    <ClInclude Include="..\src\core\IndexRenumberer.h"><Filter>Header Files</Filter></ClInclude>
     <ClInclude Include="..\src\core\OmfDocument.h"><Filter>Header Files</Filter></ClInclude>
     <ClInclude Include="..\src\core\OmfTypes.h"><Filter>Header Files</Filter></ClInclude>
+    <ClInclude Include="..\src\core\RecordFactory.h"><Filter>Header Files</Filter></ClInclude>
     <ClInclude Include="..\src\core\RecordSchema.h"><Filter>Header Files</Filter></ClInclude>
+    <QtMoc Include="..\src\core\IntegrityValidator.h"><Filter>Header Files</Filter></QtMoc>
     <QtMoc Include="..\src\core\OmfWorkspace.h"><Filter>Header Files</Filter></QtMoc>
+    <QtMoc Include="..\src\core\UndoCommands.h"><Filter>Header Files</Filter></QtMoc>
     <QtMoc Include="..\src\core\WorkspaceSymbolIndex.h"><Filter>Header Files</Filter></QtMoc>
     <QtMoc Include="..\src\core\WorkspaceTreeModel.h"><Filter>Header Files</Filter></QtMoc>
   </ItemGroup>
   <ItemGroup>
+    <ClCompile Include="..\src\core\IndexRenumberer.cpp"><Filter>Source Files</Filter></ClCompile>
+    <ClCompile Include="..\src\core\IntegrityValidator.cpp"><Filter>Source Files</Filter></ClCompile>
     <ClCompile Include="..\src\core\OmfDocument.cpp"><Filter>Source Files</Filter></ClCompile>
     <ClCompile Include="..\src\core\OmfTypes.cpp"><Filter>Source Files</Filter></ClCompile>
     <ClCompile Include="..\src\core\OmfWorkspace.cpp"><Filter>Source Files</Filter></ClCompile>
+    <ClCompile Include="..\src\core\RecordFactory.cpp"><Filter>Source Files</Filter></ClCompile>
     <ClCompile Include="..\src\core\RecordSchema.cpp"><Filter>Source Files</Filter></ClCompile>
+    <ClCompile Include="..\src\core\UndoCommands.cpp"><Filter>Source Files</Filter></ClCompile>
     <ClCompile Include="..\src\core\WorkspaceSymbolIndex.cpp"><Filter>Source Files</Filter></ClCompile>
     <ClCompile Include="..\src\core\WorkspaceTreeModel.cpp"><Filter>Source Files</Filter></ClCompile>
   </ItemGroup>

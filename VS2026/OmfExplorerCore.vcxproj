@@ -98,18 +98,26 @@
     </ClCompile>
   </ItemDefinitionGroup>
   <ItemGroup>
+    <ClInclude Include="..\src\core\IndexRenumberer.h" />
     <ClInclude Include="..\src\core\OmfDocument.h" />
     <ClInclude Include="..\src\core\OmfTypes.h" />
+    <ClInclude Include="..\src\core\RecordFactory.h" />
     <ClInclude Include="..\src\core\RecordSchema.h" />
+    <QtMoc Include="..\src\core\IntegrityValidator.h" />
     <QtMoc Include="..\src\core\OmfWorkspace.h" />
+    <QtMoc Include="..\src\core\UndoCommands.h" />
     <QtMoc Include="..\src\core\WorkspaceSymbolIndex.h" />
     <QtMoc Include="..\src\core\WorkspaceTreeModel.h" />
   </ItemGroup>
   <ItemGroup>
+    <ClCompile Include="..\src\core\IndexRenumberer.cpp" />
+    <ClCompile Include="..\src\core\IntegrityValidator.cpp" />
     <ClCompile Include="..\src\core\OmfDocument.cpp" />
     <ClCompile Include="..\src\core\OmfTypes.cpp" />
     <ClCompile Include="..\src\core\OmfWorkspace.cpp" />
+    <ClCompile Include="..\src\core\RecordFactory.cpp" />
     <ClCompile Include="..\src\core\RecordSchema.cpp" />
+    <ClCompile Include="..\src\core\UndoCommands.cpp" />
     <ClCompile Include="..\src\core\WorkspaceSymbolIndex.cpp" />
     <ClCompile Include="..\src\core\WorkspaceTreeModel.cpp" />
   </ItemGroup>
