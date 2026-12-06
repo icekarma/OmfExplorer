@@ -173,8 +173,8 @@ namespace OmfExplorer {
     void SegdefDesignerWidget::_UpdateAcbpPreview( ) {
         std::uint8_t const a { static_cast<std::uint8_t>( _alignCombo->currentData( ).toUInt( ) & 0x07u )   };
         std::uint8_t const c { static_cast<std::uint8_t>( _combineCombo->currentData( ).toUInt( ) & 0x07u ) };
-        std::uint8_t const b { _bigCheck->isChecked( )   ? 1u : 0u };
-        std::uint8_t const p { _use32Check->isChecked( ) ? 1u : 0u };
+        std::uint8_t const b { static_cast<std::uint8_t>( _bigCheck->isChecked( )   ? 1u : 0u ) };
+        std::uint8_t const p { static_cast<std::uint8_t>( _use32Check->isChecked( ) ? 1u : 0u ) };
         std::uint8_t const acbp { static_cast<std::uint8_t>( ( a << 5u ) | ( c << 2u ) | ( b << 1u ) | p ) };
 
         _acbpByteLabel->setText( QStringLiteral( "ACBP = 0x%1 (binary %2)" )
