@@ -23,6 +23,9 @@ add_library(libomf STATIC
     external/libomf/src/OmfDemangle.cpp
     external/libomf/src/OmfFile.cpp
 )
+set_target_properties(libomf PROPERTIES
+    OUTPUT_NAME omf
+)
 target_include_directories(libomf PUBLIC
     "${CMAKE_CURRENT_SOURCE_DIR}/external/libomf/include"
 )
