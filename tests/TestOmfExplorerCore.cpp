@@ -2,11 +2,14 @@
 
 #include "core/IndexRenumberer.h"
 #include "core/IntegrityValidator.h"
+#include "core/LibArchiveOps.h"
 #include "core/OmfDocument.h"
 #include "core/OmfTypes.h"
 #include "core/OmfWorkspace.h"
 #include "core/RecordFactory.h"
 #include "core/RecordSchema.h"
+#include "core/ReportExporter.h"
+#include "core/SymbolRenamer.h"
 #include "core/UndoCommands.h"
 #include "core/WorkspaceSymbolIndex.h"
 #include "core/WorkspaceTreeModel.h"
@@ -594,6 +597,165 @@ void TestOmfExplorerCore::TestSaveRoundTripAndChecksumRepair( ) {
 
     auto const lookup { Omf::OmfFile::LookupMsLibDictionary( doc->GetFile( ).GetTrailingLibraryDictionary( ), "_renamed_export" ) };
     QVERIFY( lookup.has_value( ) );
+}
+
+void TestOmfExplorerCore::TestLibArchiveOpsAndModuleUndo( ) {
+    // 1. Filename sanitization & collision disambiguation (matching omfexplode)
+    QCOMPARE( OmfExplorer::LibArchiveOps::SanitizeModuleStem( "C:\\PROJ\\SRC\\VIDEO\\VIDEO.C", 1u, false ), QStringLiteral( "video" ) );
+    QCOMPARE( OmfExplorer::LibArchiveOps::SanitizeModuleStem( "src/mthread/MThread.ASM", 2u, true ), QStringLiteral( "MThread" ) );
+    QCOMPARE( OmfExplorer::LibArchiveOps::SanitizeModuleStem( "C:\\SRC\\CON.C", 3u, false ), QStringLiteral( "con_" ) );
+    QCOMPARE( OmfExplorer::LibArchiveOps::SanitizeModuleStem( "LPT1.ASM", 4u, false ), QStringLiteral( "lpt1_" ) );
+    QCOMPARE( OmfExplorer::LibArchiveOps::SanitizeModuleStem( "", 5u, false ), QStringLiteral( "module_005" ) );
+
+    QSet<QString> used;
+    QCOMPARE( OmfExplorer::LibArchiveOps::DisambiguateObjFileName( QStringLiteral( "foo" ), used ), QStringLiteral( "foo.obj" ) );
+    QCOMPARE( OmfExplorer::LibArchiveOps::DisambiguateObjFileName( QStringLiteral( "FOO" ), used ), QStringLiteral( "FOO_2.obj" ) );
+    QCOMPARE( OmfExplorer::LibArchiveOps::DisambiguateObjFileName( QStringLiteral( "foo" ), used ), QStringLiteral( "foo_3.obj" ) );
+
+    // 2. Undoable Insert / Move / Replace / Remove module commands on MS .LIB
+    Omf::OmfFile lib { Omf::OmfFile::CreateEmptyLib( 32u, true ) };
+    auto doc { OmfExplorer::OmfDocument::FromOmfFile( QStringLiteral( "archive.lib" ), std::move( lib ) ) };
+    auto& stack { doc->GetUndoStack( ) };
+
+    stack.Push( std::make_unique<OmfExplorer::InsertModuleCommand>( doc.get( ), 0, MakeProviderModule( ), QStringLiteral( "Insert Provider" ) ) );
+    stack.Push( std::make_unique<OmfExplorer::InsertModuleCommand>( doc.get( ), 1, MakeConsumerModule( ), QStringLiteral( "Insert Consumer" ) ) );
+    QCOMPARE( static_cast<int>( doc->GetFile( ).GetModules( ).size( ) ), 2 );
+    QVERIFY( Omf::OmfFile::LookupMsLibDictionary( doc->GetFile( ).GetTrailingLibraryDictionary( ), "_shared_func" ).has_value( ) );
+
+    // Move Consumer before Provider
+    stack.Push( std::make_unique<OmfExplorer::MoveModuleCommand>( doc.get( ), 1, 0, QStringLiteral( "Move Module Up" ) ) );
+    QCOMPARE( doc->GetFile( ).GetModules( )[0].GetModuleName( ).value_or( "" ), std::string_view { "CONSUMER.C" } );
+    QCOMPARE( doc->GetFile( ).GetModules( )[1].GetModuleName( ).value_or( "" ), std::string_view { "PROVIDER.C" } );
+
+    // Replace module 0 with a fresh empty obj module
+    Omf::OmfFile replFile { Omf::OmfFile::CreateEmptyObj( "REPLACED.C" ) };
+    stack.Push( std::make_unique<OmfExplorer::ReplaceModuleCommand>( doc.get( ), 0, replFile.GetModules( )[0].Clone( ), QStringLiteral( "Replace Module" ) ) );
+    QCOMPARE( doc->GetFile( ).GetModules( )[0].GetModuleName( ).value_or( "" ), std::string_view { "REPLACED.C" } );
+
+    // Remove module 1 (PROVIDER.C) -> dictionary no longer contains _shared_func
+    stack.Push( std::make_unique<OmfExplorer::RemoveModuleCommand>( doc.get( ), 1, QStringLiteral( "Remove Provider" ) ) );
+    QCOMPARE( static_cast<int>( doc->GetFile( ).GetModules( ).size( ) ), 1 );
+    QVERIFY( !Omf::OmfFile::LookupMsLibDictionary( doc->GetFile( ).GetTrailingLibraryDictionary( ), "_shared_func" ).has_value( ) );
+
+    // Undo Remove -> Undo Replace -> Undo Move
+    stack.Undo( );
+    QCOMPARE( static_cast<int>( doc->GetFile( ).GetModules( ).size( ) ), 2 );
+    QVERIFY( Omf::OmfFile::LookupMsLibDictionary( doc->GetFile( ).GetTrailingLibraryDictionary( ), "_shared_func" ).has_value( ) );
+    stack.Undo( );
+    QCOMPARE( doc->GetFile( ).GetModules( )[0].GetModuleName( ).value_or( "" ), std::string_view { "CONSUMER.C" } );
+    stack.Undo( );
+    QCOMPARE( doc->GetFile( ).GetModules( )[0].GetModuleName( ).value_or( "" ), std::string_view { "PROVIDER.C" } );
+
+    // 3. Extract single module & Explode entire archive to temp dir
+    QTemporaryDir tempDir;
+    QVERIFY( tempDir.isValid( ) );
+    QString const singlePath { tempDir.filePath( QStringLiteral( "single.obj" ) ) };
+    QString err;
+    QVERIFY2( OmfExplorer::LibArchiveOps::ExtractModuleToFile( doc->GetFile( ).GetModules( )[0], singlePath, Omf::ChecksumPolicy::AlwaysCompute, &err ), qPrintable( err ) );
+
+    auto reloadedMods { OmfExplorer::LibArchiveOps::LoadModulesFromFile( singlePath, Omf::ChecksumValidation::ThrowException, &err ) };
+    QCOMPARE( static_cast<int>( reloadedMods.size( ) ), 1 );
+    QCOMPARE( reloadedMods[0].GetModuleName( ).value_or( "" ), std::string_view { "PROVIDER.C" } );
+
+    QString const explodeDir { tempDir.filePath( QStringLiteral( "exploded" ) ) };
+    std::vector<QString> written;
+    QVERIFY2( OmfExplorer::LibArchiveOps::ExplodeArchiveToDirectory( *doc, explodeDir, false, &written, &err ), qPrintable( err ) );
+    QCOMPARE( static_cast<int>( written.size( ) ), 2 );
+    QVERIFY( QFileInfo::exists( written[0] ) );
+    QVERIFY( QFileInfo::exists( written[1] ) );
+}
+
+void TestOmfExplorerCore::TestSymbolRenamerCrossFileAndUndo( ) {
+    Omf::OmfFile providerLib { Omf::OmfFile::CreateEmptyLib( 32u, true ) };
+    providerLib.AddModule( MakeProviderModule( ) );
+    providerLib.RebuildLibraryLayout( );
+
+    Omf::OmfFile consumerObj;
+    consumerObj.AddModule( MakeConsumerModule( ) );
+
+    OmfExplorer::OmfWorkspace ws;
+    ws.AddDocument( OmfExplorer::OmfDocument::FromOmfFile( QStringLiteral( "provider.lib" ), std::move( providerLib ) ) );
+    ws.AddDocument( OmfExplorer::OmfDocument::FromOmfFile( QStringLiteral( "consumer.obj" ), std::move( consumerObj ) ) );
+
+    Omf::CodePage const cp { Omf::CodePage::Kind::Cp437, 437u };
+
+    // 1. Validation: reject unrepresentable Unicode & >255 bytes
+    auto const badCpPlan { OmfExplorer::SymbolRenamer::PlanRename( ws, OmfExplorer::RenameScope::AllOpenFiles, 0, 0, "_shared_func", QString::fromUtf8( "\xE6\x97\xA5" ), cp ) };
+    QVERIFY( !badCpPlan.IsValid( ) );
+    auto const tooLongPlan { OmfExplorer::SymbolRenamer::PlanRename( ws, OmfExplorer::RenameScope::AllOpenFiles, 0, 0, "_shared_func", QString( 260, QLatin1Char( 'A' ) ), cp ) };
+    QVERIFY( !tooLongPlan.IsValid( ) );
+
+    // 2. Plan & apply cross-file rename of _shared_func -> _renamed_shared
+    auto const plan { OmfExplorer::SymbolRenamer::PlanRename( ws, OmfExplorer::RenameScope::AllOpenFiles, 0, 0, "_shared_func", QStringLiteral( "_renamed_shared" ), cp ) };
+    QVERIFY2( plan.IsValid( ), qPrintable( plan.validationError ) );
+    QCOMPARE( static_cast<int>( plan.hits.size( ) ), 2 ); // PUBDEF in provider.lib + EXTDEF in consumer.obj
+    QCOMPARE( plan.GetAffectedDocumentCount( ), 2 );
+    QCOMPARE( plan.msLibFilesToRebuild.size( ), 1 );
+
+    int const modRecs { OmfExplorer::SymbolRenamer::ApplyPlan( ws, plan ) };
+    QCOMPARE( modRecs, 2 );
+
+    // Verify both documents updated + provider.lib dictionary rebuilt
+    QCOMPARE( ws.GetDocument( 0 )->GetFile( ).GetModules( )[0].GetRecords( )[4]->As<Omf::OmfPubdefRecord>( )->GetSymbols( )[0].name, std::string( "_renamed_shared" ) );
+    QCOMPARE( ws.GetDocument( 1 )->GetFile( ).GetModules( )[0].GetRecords( )[3]->As<Omf::OmfExtdefRecord>( )->GetSymbols( )[0].name, std::string( "_renamed_shared" ) );
+    QVERIFY( Omf::OmfFile::LookupMsLibDictionary( ws.GetDocument( 0 )->GetFile( ).GetTrailingLibraryDictionary( ), "_renamed_shared" ).has_value( ) );
+
+    // Undo on each document restores original symbol names
+    ws.GetDocument( 0 )->GetUndoStack( ).Undo( );
+    ws.GetDocument( 1 )->GetUndoStack( ).Undo( );
+    QCOMPARE( ws.GetDocument( 0 )->GetFile( ).GetModules( )[0].GetRecords( )[4]->As<Omf::OmfPubdefRecord>( )->GetSymbols( )[0].name, std::string( "_shared_func" ) );
+    QCOMPARE( ws.GetDocument( 1 )->GetFile( ).GetModules( )[0].GetRecords( )[3]->As<Omf::OmfExtdefRecord>( )->GetSymbols( )[0].name, std::string( "_shared_func" ) );
+}
+
+void TestOmfExplorerCore::TestReportExporterDumpAndCatalog( ) {
+    Omf::OmfFile providerFile;
+    providerFile.AddModule( MakeProviderModule( ) );
+    Omf::OmfFile consumerFile;
+    consumerFile.AddModule( MakeConsumerModule( ) );
+
+    OmfExplorer::OmfWorkspace ws;
+    ws.AddDocument( OmfExplorer::OmfDocument::FromOmfFile( QStringLiteral( "provider.obj" ), std::move( providerFile ) ) );
+    ws.AddDocument( OmfExplorer::OmfDocument::FromOmfFile( QStringLiteral( "consumer.obj" ), std::move( consumerFile ) ) );
+
+    // 1. Export record dump with raw hex + LIDATA expansion
+    OmfExplorer::DumpExportOptions dumpOpts;
+    dumpOpts.verbose        = true;
+    dumpOpts.includeRawHex  = true;
+    dumpOpts.expandIterated = true;
+    QString const dumpText { OmfExplorer::ReportExporter::ExportDocumentDump( *ws.GetDocument( 0 ), 0, dumpOpts ) };
+    QVERIFY( dumpText.contains( QStringLiteral( "OMF Dump: provider.obj" ) ) );
+    QVERIFY( dumpText.contains( QStringLiteral( "SEGDEF" ) ) );
+    QVERIFY( dumpText.contains( QStringLiteral( "Expanded LIDATA (8 B):" ) ) );
+    QVERIFY( dumpText.contains( QStringLiteral( "90 CC 90 CC" ) ) );
+
+    // 2. Export symbol catalog in PlainText, CSV, and Markdown
+    OmfExplorer::CatalogExportOptions catOpts;
+    catOpts.format = OmfExplorer::CatalogExportFormat::PlainText;
+    QString const txt { OmfExplorer::ReportExporter::ExportSymbolCatalog( ws, catOpts ) };
+    QVERIFY( txt.contains( QStringLiteral( "_shared_func" ) ) );
+    QVERIFY( txt.contains( QStringLiteral( "_missing_ext" ) ) );
+
+    catOpts.format = OmfExplorer::CatalogExportFormat::Csv;
+    QString const csv { OmfExplorer::ReportExporter::ExportSymbolCatalog( ws, catOpts ) };
+    QVERIFY( csv.startsWith( QStringLiteral( "Section,Symbol,RawName,Kind,DefinedIn,RefCount,ReferencedBy\n" ) ) );
+    QVERIFY( csv.contains( QStringLiteral( "Defined,_shared_func" ) ) );
+    QVERIFY( csv.contains( QStringLiteral( "Unresolved,_missing_ext" ) ) );
+
+    catOpts.format = OmfExplorer::CatalogExportFormat::Markdown;
+    QString const md { OmfExplorer::ReportExporter::ExportSymbolCatalog( ws, catOpts ) };
+    QVERIFY( md.contains( QStringLiteral( "## Defined Symbols" ) ) );
+    QVERIFY( md.contains( QStringLiteral( "## Unresolved Externals" ) ) );
+    QVERIFY( md.contains( QStringLiteral( "| `_shared_func` |" ) ) );
+
+    // 3. WriteTextToFile
+    QTemporaryDir tempDir;
+    QVERIFY( tempDir.isValid( ) );
+    QString const outPath { tempDir.filePath( QStringLiteral( "catalog.md" ) ) };
+    QString err;
+    QVERIFY2( OmfExplorer::ReportExporter::WriteTextToFile( outPath, md, &err ), qPrintable( err ) );
+    QFile f( outPath );
+    QVERIFY( f.open( QIODevice::ReadOnly | QIODevice::Text ) );
+    QCOMPARE( QString::fromUtf8( f.readAll( ) ), md );
 }
 
 QTEST_GUILESS_MAIN( TestOmfExplorerCore )

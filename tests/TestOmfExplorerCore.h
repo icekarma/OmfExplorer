@@ -23,4 +23,9 @@ private slots:
     void TestIntegrityValidatorDiagnostics( );
     void TestSaveRoundTripAndChecksumRepair( );
 
+    // Milestone 3 tests
+    void TestLibArchiveOpsAndModuleUndo( );
+    void TestSymbolRenamerCrossFileAndUndo( );
+    void TestReportExporterDumpAndCatalog( );
+
 };

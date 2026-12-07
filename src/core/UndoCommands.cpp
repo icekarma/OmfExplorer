@@ -346,5 +346,179 @@ namespace OmfExplorer {
         }
     }
 
+    //=========================================================================
+    // InsertModuleCommand
+    //=========================================================================
+
+    InsertModuleCommand::InsertModuleCommand(
+        OmfDocument* const document,
+        int const          insertIndex,
+        Omf::OmfModule     module,
+        QString            text
+    ):
+        UndoCommand  { std::move( text )   },
+        _document    { document            },
+        _insertIndex { insertIndex         },
+        _module      { std::move( module ) }
+    {
+        /*empty*/
+    }
+
+    void InsertModuleCommand::Redo( ) {
+        if ( ( _document == nullptr ) || !_module.has_value( ) ) {
+            return;
+        }
+        Omf::OmfFile& file { _document->GetFile( ) };
+        file.InsertModule( static_cast<std::size_t>( _insertIndex ), std::move( *_module ) );
+        _module.reset( );
+        if ( file.IsMsLibrary( ) ) {
+            file.RebuildLibraryLayout( _document->GetSaveChecksumPolicy( ) );
+        }
+    }
+
+    void InsertModuleCommand::Undo( ) {
+        if ( _document == nullptr ) {
+            return;
+        }
+        Omf::OmfFile& file { _document->GetFile( ) };
+        if ( ( _insertIndex >= 0 ) && ( static_cast<std::size_t>( _insertIndex ) < file.GetModules( ).size( ) ) ) {
+            _module = file.RemoveModule( static_cast<std::size_t>( _insertIndex ) );
+            if ( file.IsMsLibrary( ) ) {
+                file.RebuildLibraryLayout( _document->GetSaveChecksumPolicy( ) );
+            }
+        }
+    }
+
+    //=========================================================================
+    // RemoveModuleCommand
+    //=========================================================================
+
+    RemoveModuleCommand::RemoveModuleCommand(
+        OmfDocument* const document,
+        int const          removeIndex,
+        QString            text
+    ):
+        UndoCommand  { std::move( text ) },
+        _document    { document          },
+        _removeIndex { removeIndex       }
+    {
+        /*empty*/
+    }
+
+    void RemoveModuleCommand::Redo( ) {
+        if ( _document == nullptr ) {
+            return;
+        }
+        Omf::OmfFile& file { _document->GetFile( ) };
+        if ( ( _removeIndex >= 0 ) && ( static_cast<std::size_t>( _removeIndex ) < file.GetModules( ).size( ) ) ) {
+            _removedModule = file.RemoveModule( static_cast<std::size_t>( _removeIndex ) );
+            if ( file.IsMsLibrary( ) ) {
+                file.RebuildLibraryLayout( _document->GetSaveChecksumPolicy( ) );
+            }
+        }
+    }
+
+    void RemoveModuleCommand::Undo( ) {
+        if ( ( _document == nullptr ) || !_removedModule.has_value( ) ) {
+            return;
+        }
+        Omf::OmfFile& file { _document->GetFile( ) };
+        file.InsertModule( static_cast<std::size_t>( _removeIndex ), std::move( *_removedModule ) );
+        _removedModule.reset( );
+        if ( file.IsMsLibrary( ) ) {
+            file.RebuildLibraryLayout( _document->GetSaveChecksumPolicy( ) );
+        }
+    }
+
+    //=========================================================================
+    // ReplaceModuleCommand
+    //=========================================================================
+
+    ReplaceModuleCommand::ReplaceModuleCommand(
+        OmfDocument* const document,
+        int const          moduleIndex,
+        Omf::OmfModule     newModule,
+        QString            text
+    ):
+        UndoCommand   { std::move( text )      },
+        _document     { document               },
+        _moduleIndex  { moduleIndex            },
+        _storedModule { std::move( newModule ) }
+    {
+        /*empty*/
+    }
+
+    void ReplaceModuleCommand::_Swap( ) {
+        if ( ( _document == nullptr ) || !_storedModule.has_value( ) ) {
+            return;
+        }
+        Omf::OmfFile& file { _document->GetFile( ) };
+        if ( ( _moduleIndex < 0 ) || ( static_cast<std::size_t>( _moduleIndex ) >= file.GetModules( ).size( ) ) ) {
+            return;
+        }
+        Omf::OmfModule prev { file.RemoveModule( static_cast<std::size_t>( _moduleIndex ) ) };
+        file.InsertModule( static_cast<std::size_t>( _moduleIndex ), std::move( *_storedModule ) );
+        _storedModule = std::move( prev );
+        if ( file.IsMsLibrary( ) ) {
+            file.RebuildLibraryLayout( _document->GetSaveChecksumPolicy( ) );
+        }
+    }
+
+    void ReplaceModuleCommand::Redo( ) {
+        _Swap( );
+    }
+
+    void ReplaceModuleCommand::Undo( ) {
+        _Swap( );
+    }
+
+    //=========================================================================
+    // MoveModuleCommand
+    //=========================================================================
+
+    MoveModuleCommand::MoveModuleCommand(
+        OmfDocument* const document,
+        int const          fromIndex,
+        int const          toIndex,
+        QString            text
+    ):
+        UndoCommand { std::move( text ) },
+        _document   { document          },
+        _fromIndex  { fromIndex         },
+        _toIndex    { toIndex           }
+    {
+        /*empty*/
+    }
+
+    void MoveModuleCommand::Redo( ) {
+        if ( _document == nullptr ) {
+            return;
+        }
+        Omf::OmfFile& file { _document->GetFile( ) };
+        if ( ( _fromIndex >= 0 ) && ( _toIndex >= 0 ) &&
+             ( static_cast<std::size_t>( _fromIndex ) < file.GetModules( ).size( ) ) &&
+             ( static_cast<std::size_t>( _toIndex   ) < file.GetModules( ).size( ) ) ) {
+            file.MoveModule( static_cast<std::size_t>( _fromIndex ), static_cast<std::size_t>( _toIndex ) );
+            if ( file.IsMsLibrary( ) ) {
+                file.RebuildLibraryLayout( _document->GetSaveChecksumPolicy( ) );
+            }
+        }
+    }
+
+    void MoveModuleCommand::Undo( ) {
+        if ( _document == nullptr ) {
+            return;
+        }
+        Omf::OmfFile& file { _document->GetFile( ) };
+        if ( ( _fromIndex >= 0 ) && ( _toIndex >= 0 ) &&
+             ( static_cast<std::size_t>( _fromIndex ) < file.GetModules( ).size( ) ) &&
+             ( static_cast<std::size_t>( _toIndex   ) < file.GetModules( ).size( ) ) ) {
+            file.MoveModule( static_cast<std::size_t>( _toIndex ), static_cast<std::size_t>( _fromIndex ) );
+            if ( file.IsMsLibrary( ) ) {
+                file.RebuildLibraryLayout( _document->GetSaveChecksumPolicy( ) );
+            }
+        }
+    }
+
 } // namespace OmfExplorer
 

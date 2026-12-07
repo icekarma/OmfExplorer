@@ -5,6 +5,7 @@
 #include <QHeaderView>
 #include <QLabel>
 #include <QLineEdit>
+#include <QMenu>
 #include <QSortFilterProxyModel>
 #include <QTabWidget>
 #include <QTableView>
@@ -54,6 +55,7 @@ namespace OmfExplorer {
             tv->setSelectionBehavior( QAbstractItemView::SelectRows );
             tv->setSelectionMode( QAbstractItemView::SingleSelection );
             tv->setAlternatingRowColors( true );
+            tv->setContextMenuPolicy( Qt::CustomContextMenu );
             tv->verticalHeader( )->setVisible( false );
             tv->verticalHeader( )->setDefaultSectionSize( 22 );
             tv->horizontalHeader( )->setStretchLastSection( true );
@@ -86,6 +88,12 @@ namespace OmfExplorer {
         } );
         connect( _definedView,    &QTableView::doubleClicked, this, &SymbolCatalogWidget::_OnDefinedActivated    );
         connect( _unresolvedView, &QTableView::doubleClicked, this, &SymbolCatalogWidget::_OnUnresolvedActivated );
+        connect( _definedView, &QTableView::customContextMenuRequested, this, [this]( QPoint const& pos ) {
+            _OnTableContextMenu( _definedView, _definedProxy, _definedModel, pos );
+        } );
+        connect( _unresolvedView, &QTableView::customContextMenuRequested, this, [this]( QPoint const& pos ) {
+            _OnTableContextMenu( _unresolvedView, _unresolvedProxy, _unresolvedModel, pos );
+        } );
 
         if ( _workspace != nullptr ) {
             connect( _workspace, &OmfWorkspace::DocumentAdded,          this, &SymbolCatalogWidget::RebuildCatalog );
@@ -132,6 +140,44 @@ namespace OmfExplorer {
         if ( auto const* entry { _unresolvedModel->GetEntry( srcIdx.row( ) ) }; entry && !entry->references.empty( ) ) {
             emit NavigateToLocation( entry->references.front( ).location );
         }
+    }
+
+    void SymbolCatalogWidget::_OnTableContextMenu(
+        QTableView* const            view,
+        QSortFilterProxyModel* const proxy,
+        SymbolCatalogModel* const    model,
+        QPoint const&                pos
+    ) {
+        QModelIndex const proxyIdx { view->indexAt( pos ) };
+        if ( !proxyIdx.isValid( ) ) {
+            return;
+        }
+        view->selectRow( proxyIdx.row( ) );
+        QModelIndex const         srcIdx { proxy->mapToSource( proxyIdx )   };
+        SymbolCatalogEntry const* entry  { model->GetEntry( srcIdx.row( ) ) };
+        if ( entry == nullptr ) {
+            return;
+        }
+
+        QMenu menu( this );
+        if ( !entry->definitions.empty( ) ) {
+            RecordLocation const defLoc { entry->definitions.front( ).location };
+            menu.addAction( QStringLiteral( "Jump to Definition" ), this, [this, defLoc]( ) {
+                emit NavigateToLocation( defLoc );
+            } );
+        }
+        if ( !entry->references.empty( ) ) {
+            RecordLocation const refLoc { entry->references.front( ).location };
+            menu.addAction( QStringLiteral( "Jump to First Reference" ), this, [this, refLoc]( ) {
+                emit NavigateToLocation( refLoc );
+            } );
+        }
+        menu.addSeparator( );
+        QByteArray const rawBytes( entry->rawName.data( ), static_cast<qsizetype>( entry->rawName.size( ) ) );
+        menu.addAction( QStringLiteral( "Rename Symbol '%1'..." ).arg( entry->displayName ), this, [this, rawBytes]( ) {
+            emit RequestRenameSymbol( rawBytes );
+        } );
+        menu.exec( view->viewport( )->mapToGlobal( pos ) );
     }
 
 } // namespace OmfExplorer

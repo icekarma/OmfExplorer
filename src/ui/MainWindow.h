@@ -6,7 +6,9 @@
 #include "core/WorkspaceTreeModel.h"
 
 #include <optional>
+#include <string_view>
 
+#include <QByteArray>
 #include <QMainWindow>
 #include <QStringList>
 
@@ -77,10 +79,14 @@ namespace OmfExplorer {
         RecordLocation   _GetSelectedRecordLocation( ) const;
         bool             _ResolveTargetModule( int& outDocIndex, int& outModuleIndex, RecordLocation& outSelectedLoc ) const;
 
+        void _OnNewObjDialog( );
+        void _OnNewLibDialog( );
         void _OnOpenFileDialog( );
         void _OnSaveActiveDocument( );
         void _OnSaveActiveDocumentAs( );
         void _OnSaveAllDocuments( );
+        void _OnExportDumpDialog( );
+        void _OnExportCatalogDialog( );
         void _OnCloseCurrentDocument( );
         void _OnCloseAllDocuments( );
 
@@ -90,6 +96,15 @@ namespace OmfExplorer {
         void _OnDuplicateRecord( );
         void _OnDeleteRecord( );
         void _OnMoveRecord( int const delta );
+
+        void _OnImportModules( );
+        void _OnReplaceModule( );
+        void _OnRemoveModule( );
+        void _OnMoveModule( int const delta );
+        void _OnExtractModule( );
+        void _OnExplodeArchive( );
+
+        void _OnRenameSymbol( QByteArray const& initialRawName = { } );
         void _OnRepairAllChecksums( );
 
         void _OnTreeSelectionChanged( );
@@ -121,6 +136,8 @@ namespace OmfExplorer {
         QAction*               _saveAct          { nullptr };
         QAction*               _saveAsAct        { nullptr };
         QAction*               _saveAllAct       { nullptr };
+        QAction*               _exportDumpAct    { nullptr };
+        QAction*               _exportCatalogAct { nullptr };
         QAction*               _undoAct          { nullptr };
         QAction*               _redoAct          { nullptr };
         QAction*               _addRecordAct     { nullptr };
@@ -128,6 +145,14 @@ namespace OmfExplorer {
         QAction*               _delRecordAct     { nullptr };
         QAction*               _moveUpAct        { nullptr };
         QAction*               _moveDownAct      { nullptr };
+        QAction*               _importModAct     { nullptr };
+        QAction*               _replaceModAct    { nullptr };
+        QAction*               _removeModAct     { nullptr };
+        QAction*               _moveModUpAct     { nullptr };
+        QAction*               _moveModDownAct   { nullptr };
+        QAction*               _extractModAct    { nullptr };
+        QAction*               _explodeLibAct    { nullptr };
+        QAction*               _renameSymAct     { nullptr };
         QAction*               _repairChksumAct  { nullptr };
         QAction*               _flatModeAct      { nullptr };
         QAction*               _groupedModeAct   { nullptr };

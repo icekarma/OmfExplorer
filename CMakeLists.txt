@@ -46,6 +46,8 @@ add_library(OmfExplorerCore STATIC
     src/core/IndexRenumberer.h
     src/core/IntegrityValidator.cpp
     src/core/IntegrityValidator.h
+    src/core/LibArchiveOps.cpp
+    src/core/LibArchiveOps.h
     src/core/OmfDocument.cpp
     src/core/OmfDocument.h
     src/core/OmfTypes.cpp
@@ -56,6 +58,10 @@ add_library(OmfExplorerCore STATIC
     src/core/RecordFactory.h
     src/core/RecordSchema.cpp
     src/core/RecordSchema.h
+    src/core/ReportExporter.cpp
+    src/core/ReportExporter.h
+    src/core/SymbolRenamer.cpp
+    src/core/SymbolRenamer.h
     src/core/UndoCommands.cpp
     src/core/UndoCommands.h
     src/core/WorkspaceSymbolIndex.cpp
@@ -88,16 +94,22 @@ add_executable(OmfExplorer WIN32
     src/ui/AddRecordDialog.h
     src/ui/DiagnosticsWidget.cpp
     src/ui/DiagnosticsWidget.h
+    src/ui/ExportDialogs.cpp
+    src/ui/ExportDialogs.h
     src/ui/HexViewWidget.cpp
     src/ui/HexViewWidget.h
     src/ui/MainWindow.cpp
     src/ui/MainWindow.h
+    src/ui/NewLibDialog.cpp
+    src/ui/NewLibDialog.h
     src/ui/RecordInspectorWidget.cpp
     src/ui/RecordInspectorWidget.h
     src/ui/SpecializedEditors.cpp
     src/ui/SpecializedEditors.h
     src/ui/SymbolCatalogWidget.cpp
     src/ui/SymbolCatalogWidget.h
+    src/ui/SymbolRenameDialog.cpp
+    src/ui/SymbolRenameDialog.h
 )
 target_link_libraries(OmfExplorer PRIVATE
     OmfExplorerCore

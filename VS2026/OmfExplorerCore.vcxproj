@@ -99,10 +99,13 @@
   </ItemDefinitionGroup>
   <ItemGroup>
     <ClInclude Include="..\src\core\IndexRenumberer.h" />
+    <ClInclude Include="..\src\core\LibArchiveOps.h" />
     <ClInclude Include="..\src\core\OmfDocument.h" />
     <ClInclude Include="..\src\core\OmfTypes.h" />
     <ClInclude Include="..\src\core\RecordFactory.h" />
     <ClInclude Include="..\src\core\RecordSchema.h" />
+    <ClInclude Include="..\src\core\ReportExporter.h" />
+    <ClInclude Include="..\src\core\SymbolRenamer.h" />
     <QtMoc Include="..\src\core\IntegrityValidator.h" />
     <QtMoc Include="..\src\core\OmfWorkspace.h" />
     <QtMoc Include="..\src\core\UndoCommands.h" />
@@ -112,11 +115,14 @@
   <ItemGroup>
     <ClCompile Include="..\src\core\IndexRenumberer.cpp" />
     <ClCompile Include="..\src\core\IntegrityValidator.cpp" />
+    <ClCompile Include="..\src\core\LibArchiveOps.cpp" />
     <ClCompile Include="..\src\core\OmfDocument.cpp" />
     <ClCompile Include="..\src\core\OmfTypes.cpp" />
     <ClCompile Include="..\src\core\OmfWorkspace.cpp" />
     <ClCompile Include="..\src\core\RecordFactory.cpp" />
     <ClCompile Include="..\src\core\RecordSchema.cpp" />
+    <ClCompile Include="..\src\core\ReportExporter.cpp" />
+    <ClCompile Include="..\src\core\SymbolRenamer.cpp" />
     <ClCompile Include="..\src\core\UndoCommands.cpp" />
     <ClCompile Include="..\src\core\WorkspaceSymbolIndex.cpp" />
     <ClCompile Include="..\src\core\WorkspaceTreeModel.cpp" />

@@ -4,6 +4,7 @@
 #include "core/OmfWorkspace.h"
 #include "core/WorkspaceSymbolIndex.h"
 
+#include <QByteArray>
 #include <QWidget>
 
 class QCheckBox;
@@ -34,11 +35,13 @@ namespace OmfExplorer {
     signals:
 
         void NavigateToLocation( RecordLocation location );
+        void RequestRenameSymbol( QByteArray rawName );
 
     private:
 
         void _OnDefinedActivated( QModelIndex const& proxyIndex );
         void _OnUnresolvedActivated( QModelIndex const& proxyIndex );
+        void _OnTableContextMenu( QTableView* const view, QSortFilterProxyModel* const proxy, SymbolCatalogModel* const model, QPoint const& pos );
 
         OmfWorkspace*          _workspace              { nullptr };
         WorkspaceSymbolIndex   _symbolIndex;

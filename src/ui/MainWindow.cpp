@@ -1,13 +1,18 @@
 #include "ui/MainWindow.h"
 
+#include "core/LibArchiveOps.h"
 #include "core/RecordFactory.h"
 #include "core/RecordSchema.h"
+#include "core/SymbolRenamer.h"
 #include "core/UndoCommands.h"
 #include "ui/AddRecordDialog.h"
 #include "ui/DiagnosticsWidget.h"
+#include "ui/ExportDialogs.h"
 #include "ui/HexViewWidget.h"
+#include "ui/NewLibDialog.h"
 #include "ui/RecordInspectorWidget.h"
 #include "ui/SymbolCatalogWidget.h"
+#include "ui/SymbolRenameDialog.h"
 
 #include <algorithm>
 #include <exception>
@@ -73,6 +78,7 @@ namespace OmfExplorer {
         connect( _inspector,         &RecordInspectorWidget::RecordModified,     this, &MainWindow::_OnRecordModified     );
         connect( _hexWidget,         &HexDockWidget::RecordModified,             this, &MainWindow::_OnRecordModified     );
         connect( _catalogWidget,     &SymbolCatalogWidget::NavigateToLocation,   this, &MainWindow::_OnNavigateToLocation );
+        connect( _catalogWidget,     &SymbolCatalogWidget::RequestRenameSymbol,  this, &MainWindow::_OnRenameSymbol       );
         connect( _diagnosticsWidget, &DiagnosticsWidget::NavigateToLocation,     this, &MainWindow::_OnNavigateToLocation );
         connect( _diagnosticsWidget, &DiagnosticsWidget::NavigateToModule,       this, &MainWindow::_OnNavigateToModule   );
 
@@ -199,6 +205,10 @@ namespace OmfExplorer {
         // File menu
         QMenu* const fileMenu { menuBar( )->addMenu( QStringLiteral( "&File" ) ) };
 
+        fileMenu->addAction( QStringLiteral( "New &.OBJ Module..." ),  QKeySequence::New,                                this, &MainWindow::_OnNewObjDialog );
+        fileMenu->addAction( QStringLiteral( "New &.LIB Archive..." ), QKeySequence( Qt::CTRL | Qt::SHIFT | Qt::Key_N ), this, &MainWindow::_OnNewLibDialog );
+        fileMenu->addSeparator( );
+
         QAction* const openAct { fileMenu->addAction( QStringLiteral( "&Open..." ), QKeySequence::Open, this, &MainWindow::_OnOpenFileDialog ) };
         _recentFilesMenu = fileMenu->addMenu( QStringLiteral( "Open &Recent" ) );
         fileMenu->addSeparator( );
@@ -206,6 +216,11 @@ namespace OmfExplorer {
         _saveAct    = fileMenu->addAction( QStringLiteral( "&Save" ),        QKeySequence::Save,                          this, &MainWindow::_OnSaveActiveDocument   );
         _saveAsAct  = fileMenu->addAction( QStringLiteral( "Save &As..." ),  QKeySequence::SaveAs,                        this, &MainWindow::_OnSaveActiveDocumentAs );
         _saveAllAct = fileMenu->addAction( QStringLiteral( "Save A&ll" ),    QKeySequence( Qt::CTRL | Qt::ALT | Qt::Key_S ), this, &MainWindow::_OnSaveAllDocuments    );
+        fileMenu->addSeparator( );
+
+        QMenu* const exportMenu { fileMenu->addMenu( QStringLiteral( "&Export" ) ) };
+        _exportDumpAct    = exportMenu->addAction( QStringLiteral( "Export Record &Dump (omfdump)..." ),          this, &MainWindow::_OnExportDumpDialog    );
+        _exportCatalogAct = exportMenu->addAction( QStringLiteral( "Export Symbol &Catalog (omfcatalog)..." ),    this, &MainWindow::_OnExportCatalogDialog );
         fileMenu->addSeparator( );
 
         fileMenu->addAction( QStringLiteral( "&Close Active File" ), QKeySequence::Close, this, &MainWindow::_OnCloseCurrentDocument );
@@ -226,6 +241,18 @@ namespace OmfExplorer {
 
         _moveUpAct   = editMenu->addAction( QStringLiteral( "Move Record &Up" ),   QKeySequence( Qt::ALT | Qt::Key_Up   ), this, [this]( ) { _OnMoveRecord( -1 ); } );
         _moveDownAct = editMenu->addAction( QStringLiteral( "Move Record &Down" ), QKeySequence( Qt::ALT | Qt::Key_Down ), this, [this]( ) { _OnMoveRecord( +1 ); } );
+
+        // Library menu (.LIB & multi-module management)
+        QMenu* const libMenu { menuBar( )->addMenu( QStringLiteral( "&Library" ) ) };
+        _importModAct   = libMenu->addAction( QStringLiteral( "&Import .OBJ Module(s)..." ),        this, &MainWindow::_OnImportModules );
+        _replaceModAct  = libMenu->addAction( QStringLiteral( "&Replace Selected Module..." ),      this, &MainWindow::_OnReplaceModule );
+        _removeModAct   = libMenu->addAction( QStringLiteral( "R&emove Selected Module" ),          this, &MainWindow::_OnRemoveModule  );
+        libMenu->addSeparator( );
+        _moveModUpAct   = libMenu->addAction( QStringLiteral( "Move Module &Up" ),                  this, [this]( ) { _OnMoveModule( -1 ); } );
+        _moveModDownAct = libMenu->addAction( QStringLiteral( "Move Module &Down" ),                this, [this]( ) { _OnMoveModule( +1 ); } );
+        libMenu->addSeparator( );
+        _extractModAct  = libMenu->addAction( QStringLiteral( "E&xtract Selected Module (.OBJ)..." ), this, &MainWindow::_OnExtractModule  );
+        _explodeLibAct  = libMenu->addAction( QStringLiteral( "Explode &All Modules to Folder..." ),  this, &MainWindow::_OnExplodeArchive );
 
         // View menu
         QMenu* const viewMenu { menuBar( )->addMenu( QStringLiteral( "&View" ) ) };
@@ -261,6 +288,8 @@ namespace OmfExplorer {
 
         // Tools menu
         QMenu* const toolsMenu { menuBar( )->addMenu( QStringLiteral( "&Tools" ) ) };
+        _renameSymAct    = toolsMenu->addAction( QStringLiteral( "Rename &Symbol..." ), QKeySequence( Qt::CTRL | Qt::Key_R ), this, [this]( ) { _OnRenameSymbol( ); } );
+        toolsMenu->addSeparator( );
         _repairChksumAct = toolsMenu->addAction( QStringLiteral( "&Repair All Checksums (Active File)" ), this, &MainWindow::_OnRepairAllChecksums );
         toolsMenu->addAction( QStringLiteral( "Reset Smart Index Renumbering Prompt" ), this, [this]( ) {
             _sessionAutoRenumber.reset( );
@@ -553,6 +582,22 @@ namespace OmfExplorer {
         if ( _delRecordAct != nullptr ) { _delRecordAct->setEnabled( isModuleRecord ); }
         if ( _moveUpAct    != nullptr ) { _moveUpAct->setEnabled(    canMoveUp      ); }
         if ( _moveDownAct  != nullptr ) { _moveDownAct->setEnabled(  canMoveDown    ); }
+
+        bool const hasWorkspaceDocs { _workspace->GetDocumentCount( ) > 0 };
+        bool const hasModules       { hasActive && !activeDoc->GetFile( ).GetModules( ).empty( ) };
+        int const  modCount         { hasActive ? static_cast<int>( activeDoc->GetFile( ).GetModules( ).size( ) ) : 0 };
+        bool const hasValidModIdx   { hasModTarget && ( targetDoc == _activeDocIndex ) && ( targetMod >= 0 ) && ( targetMod < modCount ) };
+
+        if ( _exportDumpAct    != nullptr ) { _exportDumpAct->setEnabled(    hasActive ); }
+        if ( _exportCatalogAct != nullptr ) { _exportCatalogAct->setEnabled( hasWorkspaceDocs ); }
+        if ( _renameSymAct     != nullptr ) { _renameSymAct->setEnabled(     hasWorkspaceDocs ); }
+        if ( _importModAct     != nullptr ) { _importModAct->setEnabled(     hasActive ); }
+        if ( _replaceModAct    != nullptr ) { _replaceModAct->setEnabled(    hasValidModIdx ); }
+        if ( _removeModAct     != nullptr ) { _removeModAct->setEnabled(     hasValidModIdx ); }
+        if ( _moveModUpAct     != nullptr ) { _moveModUpAct->setEnabled(     hasValidModIdx && ( targetMod > 0 ) ); }
+        if ( _moveModDownAct   != nullptr ) { _moveModDownAct->setEnabled(   hasValidModIdx && ( ( targetMod + 1 ) < modCount ) ); }
+        if ( _extractModAct    != nullptr ) { _extractModAct->setEnabled(    hasValidModIdx ); }
+        if ( _explodeLibAct    != nullptr ) { _explodeLibAct->setEnabled(    hasModules ); }
     }
 
     RecordLocation MainWindow::_GetSelectedRecordLocation( ) const {
@@ -734,6 +779,28 @@ namespace OmfExplorer {
         }
     }
 
+    void MainWindow::_OnNewObjDialog( ) {
+        NewObjDialog dlg( _workspace->GetDisplaySettings( ).codePage, this );
+        if ( dlg.exec( ) != QDialog::Accepted ) {
+            return;
+        }
+        Omf::OmfFile file { Omf::OmfFile::CreateEmptyObj( dlg.GetEncodedModuleName( ) ) };
+        int const docIdx { _workspace->AddDocument( OmfDocument::FromOmfFile( dlg.GetDisplayName( ), std::move( file ) ) ) };
+        _OnNavigateToModule( docIdx, 0 );
+        statusBar( )->showMessage( QStringLiteral( "Created new .OBJ module '%1'." ).arg( dlg.GetDisplayName( ) ), 4000 );
+    }
+
+    void MainWindow::_OnNewLibDialog( ) {
+        NewLibDialog dlg( this );
+        if ( dlg.exec( ) != QDialog::Accepted ) {
+            return;
+        }
+        Omf::OmfFile file { Omf::OmfFile::CreateEmptyLib( dlg.GetPageSize( ), dlg.IsCaseSensitive( ) ) };
+        int const docIdx { _workspace->AddDocument( OmfDocument::FromOmfFile( dlg.GetDisplayName( ), std::move( file ) ) ) };
+        _OnNavigateToModule( docIdx, -1 );
+        statusBar( )->showMessage( QStringLiteral( "Created new MS-DOS .LIB archive '%1' (page size %2)." ).arg( dlg.GetDisplayName( ) ).arg( dlg.GetPageSize( ) ), 4000 );
+    }
+
     void MainWindow::_OnOpenFileDialog( ) {
         QStringList const paths {
             QFileDialog::getOpenFileNames(
@@ -767,6 +834,273 @@ namespace OmfExplorer {
                     break;
                 }
             }
+        }
+    }
+
+    void MainWindow::_OnExportDumpDialog( ) {
+        OmfDocument const* const doc { _workspace->GetDocument( _activeDocIndex ) };
+        if ( doc == nullptr ) {
+            return;
+        }
+        ExportDumpDialog dlg( doc, _activeDocIndex, _workspace->GetDisplaySettings( ), this );
+        dlg.exec( );
+    }
+
+    void MainWindow::_OnExportCatalogDialog( ) {
+        if ( _workspace->GetDocumentCount( ) == 0 ) {
+            return;
+        }
+        ExportCatalogDialog dlg( _workspace, this );
+        dlg.exec( );
+    }
+
+    void MainWindow::_OnImportModules( ) {
+        OmfDocument* const doc { _workspace->GetDocument( _activeDocIndex ) };
+        if ( doc == nullptr ) {
+            return;
+        }
+
+        QStringList const paths {
+            QFileDialog::getOpenFileNames(
+                this,
+                QStringLiteral( "Import OMF Object Module(s)" ),
+                QString { },
+                QStringLiteral( "OMF Object Files (*.obj);;OMF Library Archives (*.lib);;All Files (*)" )
+            )
+        };
+        if ( paths.isEmpty( ) ) {
+            return;
+        }
+
+        std::vector<Omf::OmfModule> loadedModules;
+        for ( QString const& path : paths ) {
+            QString err;
+            auto mods { LibArchiveOps::LoadModulesFromFile( path, _workspace->GetDisplaySettings( ).checksumLoadPolicy, &err ) };
+            if ( mods.empty( ) ) {
+                QMessageBox::warning( this, QStringLiteral( "Import Module Failed" ), QStringLiteral( "%1\n\n%2" ).arg( path, err ) );
+                continue;
+            }
+            for ( auto& m : mods ) {
+                loadedModules.push_back( std::move( m ) );
+            }
+        }
+        if ( loadedModules.empty( ) ) {
+            return;
+        }
+
+        int            targetDoc { -1 };
+        int            targetMod { -1 };
+        RecordLocation selLoc;
+        int insertAt { static_cast<int>( doc->GetFile( ).GetModules( ).size( ) ) };
+        if ( _ResolveTargetModule( targetDoc, targetMod, selLoc ) && ( targetDoc == _activeDocIndex ) && ( targetMod >= 0 ) ) {
+            insertAt = std::min( targetMod + 1, insertAt );
+        }
+
+        int const     count     { static_cast<int>( loadedModules.size( ) ) };
+        QString const macroText { QStringLiteral( "Import %1 Module(s)" ).arg( count ) };
+        UndoStack&    stack     { doc->GetUndoStack( ) };
+        stack.BeginMacro( macroText );
+        for ( int i { }; i < count; ++i ) {
+            stack.Push( std::make_unique<InsertModuleCommand>( doc, insertAt + i, std::move( loadedModules[static_cast<std::size_t>( i )] ), macroText ) );
+        }
+        stack.EndMacro( );
+
+        _workspace->NotifyDocumentChanged( _activeDocIndex );
+        _OnNavigateToModule( _activeDocIndex, insertAt );
+        statusBar( )->showMessage( QStringLiteral( "Imported %1 module(s) into %2." ).arg( count ).arg( doc->GetDisplayName( ) ), 4000 );
+    }
+
+    void MainWindow::_OnReplaceModule( ) {
+        int            docIdx { -1 };
+        int            modIdx { -1 };
+        RecordLocation selLoc;
+        if ( !_ResolveTargetModule( docIdx, modIdx, selLoc ) ) {
+            return;
+        }
+        OmfDocument* const doc { _workspace->GetDocument( docIdx ) };
+        if ( ( doc == nullptr ) || ( modIdx < 0 ) || ( static_cast<std::size_t>( modIdx ) >= doc->GetFile( ).GetModules( ).size( ) ) ) {
+            return;
+        }
+
+        QString const path {
+            QFileDialog::getOpenFileName(
+                this,
+                QStringLiteral( "Select Replacement OMF Object Module" ),
+                QString { },
+                QStringLiteral( "OMF Object Files (*.obj);;All Files (*)" )
+            )
+        };
+        if ( path.isEmpty( ) ) {
+            return;
+        }
+
+        QString err;
+        auto mods { LibArchiveOps::LoadModulesFromFile( path, _workspace->GetDisplaySettings( ).checksumLoadPolicy, &err ) };
+        if ( mods.empty( ) ) {
+            QMessageBox::warning( this, QStringLiteral( "Replace Module Failed" ), QStringLiteral( "%1\n\n%2" ).arg( path, err ) );
+            return;
+        }
+
+        QString const oldName { ResolveModuleDisplayName( doc->GetFile( ).GetModules( )[static_cast<std::size_t>( modIdx )], static_cast<std::size_t>( modIdx ), _workspace->GetDisplaySettings( ).codePage ) };
+        doc->GetUndoStack( ).Push(
+            std::make_unique<ReplaceModuleCommand>( doc, modIdx, std::move( mods.front( ) ), QStringLiteral( "Replace Module '%1'" ).arg( oldName ) )
+        );
+        _workspace->NotifyDocumentChanged( docIdx );
+        _OnNavigateToModule( docIdx, modIdx );
+        statusBar( )->showMessage( QStringLiteral( "Replaced module #%1 with %2." ).arg( modIdx ).arg( QFileInfo( path ).fileName( ) ), 4000 );
+    }
+
+    void MainWindow::_OnRemoveModule( ) {
+        int            docIdx { -1 };
+        int            modIdx { -1 };
+        RecordLocation selLoc;
+        if ( !_ResolveTargetModule( docIdx, modIdx, selLoc ) ) {
+            return;
+        }
+        OmfDocument* const doc { _workspace->GetDocument( docIdx ) };
+        if ( ( doc == nullptr ) || ( modIdx < 0 ) || ( static_cast<std::size_t>( modIdx ) >= doc->GetFile( ).GetModules( ).size( ) ) ) {
+            return;
+        }
+
+        QString const modName { ResolveModuleDisplayName( doc->GetFile( ).GetModules( )[static_cast<std::size_t>( modIdx )], static_cast<std::size_t>( modIdx ), _workspace->GetDisplaySettings( ).codePage ) };
+        doc->GetUndoStack( ).Push(
+            std::make_unique<RemoveModuleCommand>( doc, modIdx, QStringLiteral( "Remove Module '%1'" ).arg( modName ) )
+        );
+        _workspace->NotifyDocumentChanged( docIdx );
+
+        int const remaining { static_cast<int>( doc->GetFile( ).GetModules( ).size( ) ) };
+        _OnNavigateToModule( docIdx, remaining > 0 ? std::min( modIdx, remaining - 1 ) : -1 );
+        statusBar( )->showMessage( QStringLiteral( "Removed module '%1'." ).arg( modName ), 4000 );
+    }
+
+    void MainWindow::_OnMoveModule( int const delta ) {
+        int            docIdx { -1 };
+        int            modIdx { -1 };
+        RecordLocation selLoc;
+        if ( !_ResolveTargetModule( docIdx, modIdx, selLoc ) ) {
+            return;
+        }
+        OmfDocument* const doc { _workspace->GetDocument( docIdx ) };
+        if ( doc == nullptr ) {
+            return;
+        }
+        int const count  { static_cast<int>( doc->GetFile( ).GetModules( ).size( ) ) };
+        int const target { modIdx + delta };
+        if ( ( modIdx < 0 ) || ( target < 0 ) || ( target >= count ) ) {
+            return;
+        }
+
+        QString const cmdText { delta < 0 ? QStringLiteral( "Move Module Up" ) : QStringLiteral( "Move Module Down" ) };
+        doc->GetUndoStack( ).Push( std::make_unique<MoveModuleCommand>( doc, modIdx, target, cmdText ) );
+        _workspace->NotifyDocumentChanged( docIdx );
+        _OnNavigateToModule( docIdx, target );
+    }
+
+    void MainWindow::_OnExtractModule( ) {
+        int            docIdx { -1 };
+        int            modIdx { -1 };
+        RecordLocation selLoc;
+        if ( !_ResolveTargetModule( docIdx, modIdx, selLoc ) ) {
+            return;
+        }
+        OmfDocument const* const doc { _workspace->GetDocument( docIdx ) };
+        if ( ( doc == nullptr ) || ( modIdx < 0 ) || ( static_cast<std::size_t>( modIdx ) >= doc->GetFile( ).GetModules( ).size( ) ) ) {
+            return;
+        }
+
+        auto const&   mod      { doc->GetFile( ).GetModules( )[static_cast<std::size_t>( modIdx )] };
+        QString const stem     { LibArchiveOps::SanitizeModuleStem( mod.GetModuleName( ).value_or( "" ), static_cast<std::size_t>( modIdx ) + 1u, false ) };
+        QString const destPath {
+            QFileDialog::getSaveFileName(
+                this,
+                QStringLiteral( "Extract Module to .OBJ File" ),
+                stem + QStringLiteral( ".obj" ),
+                QStringLiteral( "OMF Object Files (*.obj);;All Files (*)" )
+            )
+        };
+        if ( destPath.isEmpty( ) ) {
+            return;
+        }
+
+        QString err;
+        if ( !LibArchiveOps::ExtractModuleToFile( mod, destPath, doc->GetSaveChecksumPolicy( ), &err ) ) {
+            QMessageBox::critical( this, QStringLiteral( "Extract Module Failed" ), err );
+            return;
+        }
+        statusBar( )->showMessage( QStringLiteral( "Extracted module to %1" ).arg( destPath ), 4000 );
+    }
+
+    void MainWindow::_OnExplodeArchive( ) {
+        OmfDocument const* const doc { _workspace->GetDocument( _activeDocIndex ) };
+        if ( ( doc == nullptr ) || doc->GetFile( ).GetModules( ).empty( ) ) {
+            return;
+        }
+
+        QString const outputDir {
+            QFileDialog::getExistingDirectory(
+                this,
+                QStringLiteral( "Select Output Folder for Exploded .OBJ Modules" ),
+                QFileInfo( doc->GetFilePath( ) ).absolutePath( )
+            )
+        };
+        if ( outputDir.isEmpty( ) ) {
+            return;
+        }
+
+        std::vector<QString> written;
+        QString              err;
+        if ( !LibArchiveOps::ExplodeArchiveToDirectory( *doc, outputDir, false, &written, &err ) ) {
+            QMessageBox::critical( this, QStringLiteral( "Explode Archive Failed" ), err );
+            return;
+        }
+
+        QMessageBox::information(
+            this,
+            QStringLiteral( "Archive Exploded" ),
+            QStringLiteral( "Extracted %1 module(s) from '%2' into:\n%3" )
+                .arg( written.size( ) )
+                .arg( doc->GetDisplayName( ), outputDir )
+        );
+    }
+
+    void MainWindow::_OnRenameSymbol( QByteArray const& initialRawName ) {
+        if ( _workspace->GetDocumentCount( ) == 0 ) {
+            return;
+        }
+        int            docIdx { _activeDocIndex };
+        int            modIdx { -1 };
+        RecordLocation selLoc;
+        _ResolveTargetModule( docIdx, modIdx, selLoc );
+        if ( docIdx < 0 ) {
+            docIdx = _activeDocIndex;
+        }
+
+        std::string_view const initSv {
+            initialRawName.isEmpty( )
+                ? std::string_view { }
+                : std::string_view { initialRawName.constData( ), static_cast<std::size_t>( initialRawName.size( ) ) }
+        };
+
+        SymbolRenameDialog dlg( _workspace, docIdx, modIdx, initSv, this );
+        if ( dlg.exec( ) != QDialog::Accepted ) {
+            return;
+        }
+
+        RenamePlan const& plan { dlg.GetPlan( ) };
+        int const modified { SymbolRenamer::ApplyPlan( *_workspace, plan ) };
+        if ( modified > 0 ) {
+            if ( selLoc.IsValid( ) ) {
+                _OnNavigateToLocation( selLoc );
+            } else {
+                _OnTreeSelectionChanged( );
+            }
+            statusBar( )->showMessage(
+                QStringLiteral( "Renamed '%1' -> '%2' across %3 record(s) in %4 file(s)." )
+                    .arg( plan.oldDisplayName, plan.newDisplayName )
+                    .arg( modified )
+                    .arg( plan.GetAffectedDocumentCount( ) ),
+                5000
+            );
         }
     }
 
@@ -1159,7 +1493,10 @@ namespace OmfExplorer {
         if ( kind == WorkspaceNodeKind::Document ) {
             menu.addAction( QStringLiteral( "Save" ),       this, [this, docIdx]( ) { _SaveDocument( docIdx, false ); } );
             menu.addAction( QStringLiteral( "Save As..." ), this, [this, docIdx]( ) { _SaveDocument( docIdx, true  ); } );
+            menu.addAction( QStringLiteral( "Export Record Dump..." ), this, &MainWindow::_OnExportDumpDialog );
             menu.addSeparator( );
+            menu.addAction( _importModAct );
+            menu.addAction( _explodeLibAct );
             menu.addAction( QStringLiteral( "Add Record..." ), this, &MainWindow::_OnAddRecord );
             menu.addSeparator( );
             menu.addAction( QStringLiteral( "Close File" ), this, [this, docIdx]( ) {
@@ -1173,6 +1510,12 @@ namespace OmfExplorer {
             menu.exec( _treeView->viewport( )->mapToGlobal( pos ) );
         } else if ( kind == WorkspaceNodeKind::Module ) {
             menu.addAction( QStringLiteral( "Add Record..." ), this, &MainWindow::_OnAddRecord );
+            menu.addSeparator( );
+            menu.addAction( _extractModAct );
+            menu.addAction( _replaceModAct );
+            menu.addAction( _moveModUpAct );
+            menu.addAction( _moveModDownAct );
+            menu.addAction( _removeModAct );
             menu.exec( _treeView->viewport( )->mapToGlobal( pos ) );
         } else if ( kind == WorkspaceNodeKind::Record ) {
             RecordLocation const loc { srcIdx.data( WorkspaceTreeModel::RecordLocationRole ).value<RecordLocation>( ) };

@@ -7,6 +7,7 @@
 #include <cstddef>
 
 #include <memory>
+#include <optional>
 #include <vector>
 
 #include <QObject>
@@ -208,6 +209,107 @@ namespace OmfExplorer {
 
         OmfDocument* _document;
         int          _moduleIndex;
+        int          _fromIndex;
+        int          _toIndex;
+
+    };
+
+    //=========================================================================
+    // Concrete .LIB / multi-module undo commands
+    //=========================================================================
+
+    class InsertModuleCommand final:
+        public UndoCommand
+    {
+
+    public:
+
+        InsertModuleCommand(
+            OmfDocument* const document,
+            int const          insertIndex,
+            Omf::OmfModule     module,
+            QString            text
+        );
+
+        void Redo( ) override;
+        void Undo( ) override;
+
+    private:
+
+        OmfDocument*                  _document;
+        int                           _insertIndex;
+        std::optional<Omf::OmfModule> _module;
+
+    };
+
+    class RemoveModuleCommand final:
+        public UndoCommand
+    {
+
+    public:
+
+        RemoveModuleCommand(
+            OmfDocument* const document,
+            int const          removeIndex,
+            QString            text
+        );
+
+        void Redo( ) override;
+        void Undo( ) override;
+
+    private:
+
+        OmfDocument*                  _document;
+        int                           _removeIndex;
+        std::optional<Omf::OmfModule> _removedModule;
+
+    };
+
+    class ReplaceModuleCommand final:
+        public UndoCommand
+    {
+
+    public:
+
+        ReplaceModuleCommand(
+            OmfDocument* const document,
+            int const          moduleIndex,
+            Omf::OmfModule     newModule,
+            QString            text
+        );
+
+        void Redo( ) override;
+        void Undo( ) override;
+
+    private:
+
+        void _Swap( );
+
+        OmfDocument*                  _document;
+        int                           _moduleIndex;
+        std::optional<Omf::OmfModule> _storedModule;
+
+    };
+
+    class MoveModuleCommand final:
+        public UndoCommand
+    {
+
+    public:
+
+        MoveModuleCommand(
+            OmfDocument* const document,
+            int const          fromIndex,
+            int const          toIndex,
+            QString            text
+        );
+
+        void Redo( ) override;
+        void Undo( ) override;
+
+    private:
+
+        OmfDocument* _document;
         int          _fromIndex;
         int          _toIndex;
 
