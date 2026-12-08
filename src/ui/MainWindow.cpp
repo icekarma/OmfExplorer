@@ -22,6 +22,7 @@
 #include <QCheckBox>
 #include <QCloseEvent>
 #include <QComboBox>
+#include <QDir>
 #include <QDockWidget>
 #include <QDragEnterEvent>
 #include <QDropEvent>
@@ -454,7 +455,9 @@ namespace OmfExplorer {
             return;
         }
         for ( QString const& path : _recentFiles ) {
-            _recentFilesMenu->addAction( path, this, [this, path]( ) {
+            QString label { QDir::toNativeSeparators( path ) };
+            label.replace( QLatin1Char( '&' ), QStringLiteral( "&&" ) );
+            _recentFilesMenu->addAction( label, this, [this, path]( ) {
                 OpenFiles( { path } );
             } );
         }
@@ -719,13 +722,13 @@ namespace OmfExplorer {
             } else {
                 _OnTreeSelectionChanged( );
             }
-            statusBar( )->showMessage( QStringLiteral( "Saved %1" ).arg( targetPath ), 4000 );
+            statusBar( )->showMessage( QStringLiteral( "Saved %1" ).arg( QDir::toNativeSeparators( targetPath ) ), 4000 );
             return true;
         } catch ( std::exception const& ex ) {
             QMessageBox::critical(
                 this,
                 QStringLiteral( "Failed to Save OMF File" ),
-                QStringLiteral( "%1\n\n%2" ).arg( targetPath, QString::fromUtf8( ex.what( ) ) )
+                QStringLiteral( "%1\n\n%2" ).arg( QDir::toNativeSeparators( targetPath ), QString::fromUtf8( ex.what( ) ) )
             );
             return false;
         }
@@ -770,7 +773,7 @@ namespace OmfExplorer {
             QString err;
             int const idx { _workspace->OpenFile( path, &err ) };
             if ( idx < 0 ) {
-                QMessageBox::warning( this, QStringLiteral( "Failed to Open OMF File" ), QStringLiteral( "%1\n\n%2" ).arg( path, err ) );
+                QMessageBox::warning( this, QStringLiteral( "Failed to Open OMF File" ), QStringLiteral( "%1\n\n%2" ).arg( QDir::toNativeSeparators( path ), err ) );
             } else {
                 _AddRecentFile( path );
                 lastOpened = idx;
@@ -885,7 +888,7 @@ namespace OmfExplorer {
             QString err;
             auto mods { LibArchiveOps::LoadModulesFromFile( path, _workspace->GetDisplaySettings( ).checksumLoadPolicy, &err ) };
             if ( mods.empty( ) ) {
-                QMessageBox::warning( this, QStringLiteral( "Import Module Failed" ), QStringLiteral( "%1\n\n%2" ).arg( path, err ) );
+                QMessageBox::warning( this, QStringLiteral( "Import Module Failed" ), QStringLiteral( "%1\n\n%2" ).arg( QDir::toNativeSeparators( path ), err ) );
                 continue;
             }
             for ( auto& m : mods ) {
@@ -945,7 +948,7 @@ namespace OmfExplorer {
         QString err;
         auto mods { LibArchiveOps::LoadModulesFromFile( path, _workspace->GetDisplaySettings( ).checksumLoadPolicy, &err ) };
         if ( mods.empty( ) ) {
-            QMessageBox::warning( this, QStringLiteral( "Replace Module Failed" ), QStringLiteral( "%1\n\n%2" ).arg( path, err ) );
+            QMessageBox::warning( this, QStringLiteral( "Replace Module Failed" ), QStringLiteral( "%1\n\n%2" ).arg( QDir::toNativeSeparators( path ), err ) );
             return;
         }
 
@@ -1035,7 +1038,7 @@ namespace OmfExplorer {
             QMessageBox::critical( this, QStringLiteral( "Extract Module Failed" ), err );
             return;
         }
-        statusBar( )->showMessage( QStringLiteral( "Extracted module to %1" ).arg( destPath ), 4000 );
+        statusBar( )->showMessage( QStringLiteral( "Extracted module to %1" ).arg( QDir::toNativeSeparators( destPath ) ), 4000 );
     }
 
     void MainWindow::_OnExplodeArchive( ) {
@@ -1066,7 +1069,7 @@ namespace OmfExplorer {
             this,
             QStringLiteral( "Archive Exploded" ),
             QStringLiteral( "Extracted %1 from '%2' into:\n%3" )
-                .arg( tr( "%n module(s)", "", static_cast<int>( written.size( ) ) ), doc->GetDisplayName( ), outputDir )
+                .arg( tr( "%n module(s)", "", static_cast<int>( written.size( ) ) ), doc->GetDisplayName( ), QDir::toNativeSeparators( outputDir ) )
         );
     }
 

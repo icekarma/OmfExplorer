@@ -169,7 +169,7 @@ namespace OmfExplorer {
         QDir dir( outputDir );
         if ( !dir.exists( ) && !dir.mkpath( QStringLiteral( "." ) ) ) {
             if ( outError != nullptr ) {
-                *outError = QStringLiteral( "Could not create output directory: %1" ).arg( outputDir );
+                *outError = QStringLiteral( "Could not create output directory: %1" ).arg( QDir::toNativeSeparators( outputDir ) );
             }
             return false;
         }

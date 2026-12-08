@@ -4,6 +4,7 @@
 #include <QCheckBox>
 #include <QClipboard>
 #include <QComboBox>
+#include <QDir>
 #include <QFileDialog>
 #include <QFontDatabase>
 #include <QHBoxLayout>
@@ -116,7 +117,7 @@ namespace OmfExplorer {
         if ( !ReportExporter::WriteTextToFile( path, _previewEdit->toPlainText( ), &err ) ) {
             QMessageBox::critical( this, QStringLiteral( "Export Failed" ), err );
         } else {
-            QMessageBox::information( this, QStringLiteral( "Export Complete" ), QStringLiteral( "Saved record dump to:\n%1" ).arg( path ) );
+            QMessageBox::information( this, QStringLiteral( "Export Complete" ), QStringLiteral( "Saved record dump to:\n%1" ).arg( QDir::toNativeSeparators( path ) ) );
         }
     }
 
@@ -226,7 +227,7 @@ namespace OmfExplorer {
         if ( !ReportExporter::WriteTextToFile( path, _previewEdit->toPlainText( ), &err ) ) {
             QMessageBox::critical( this, QStringLiteral( "Export Failed" ), err );
         } else {
-            QMessageBox::information( this, QStringLiteral( "Export Complete" ), QStringLiteral( "Saved symbol catalog to:\n%1" ).arg( path ) );
+            QMessageBox::information( this, QStringLiteral( "Export Complete" ), QStringLiteral( "Saved symbol catalog to:\n%1" ).arg( QDir::toNativeSeparators( path ) ) );
         }
     }
 

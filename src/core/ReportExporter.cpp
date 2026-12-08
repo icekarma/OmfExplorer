@@ -10,6 +10,7 @@
 #include <vector>
 
 #include <QCoreApplication>
+#include <QDir>
 #include <QFile>
 #include <QStringList>
 
@@ -189,7 +190,7 @@ namespace OmfExplorer {
         out.append( QStringLiteral( "===============================================================================\n" ) );
         out.append( QStringLiteral( "OMF Dump: %1\n" ).arg( document.GetDisplayName( ) ) );
         if ( !document.GetFilePath( ).isEmpty( ) ) {
-            out.append( QStringLiteral( "Path    : %1\n" ).arg( document.GetFilePath( ) ) );
+            out.append( QStringLiteral( "Path    : %1\n" ).arg( QDir::toNativeSeparators( document.GetFilePath( ) ) ) );
         }
         out.append( QStringLiteral( "Format  : %1 | Modules: %2 | Records: %3\n" )
             .arg( file.IsMsLibrary( ) ? QStringLiteral( "MS-DOS .LIB" ) : ( file.IsIntelLibrary( ) ? QStringLiteral( "Intel .LIB" ) : QStringLiteral( ".OBJ" ) ) )

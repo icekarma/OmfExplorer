@@ -12,6 +12,7 @@
 #include <variant>
 
 #include <QCoreApplication>
+#include <QDir>
 
 namespace OmfExplorer {
 
@@ -1199,7 +1200,9 @@ namespace OmfExplorer {
         DecodedRecord out;
         Omf::OmfFile const& f { document.GetFile( ) };
         out.title    = document.GetDisplayName( );
-        out.subtitle = document.GetFilePath( ).isEmpty( ) ? QStringLiteral( "Unsaved in-memory document" ) : document.GetFilePath( );
+        out.subtitle = document.GetFilePath( ).isEmpty( )
+            ? QStringLiteral( "Unsaved in-memory document" )
+            : QDir::toNativeSeparators( document.GetFilePath( ) );
         out.isDirty  = document.IsDirty( );
 
         out.fields.push_back( DecodedField {

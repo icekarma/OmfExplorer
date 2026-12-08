@@ -7,6 +7,7 @@
 #include <utility>
 
 #include <QCoreApplication>
+#include <QDir>
 
 namespace OmfExplorer {
 
@@ -452,7 +453,7 @@ namespace OmfExplorer {
         if ( role == Qt::ToolTipRole ) {
             if ( ( node->kind == WorkspaceNodeKind::Document ) && ( _workspace != nullptr ) ) {
                 if ( auto const* doc { _workspace->GetDocument( node->documentIndex ) }; doc != nullptr ) {
-                    return doc->GetFilePath( ).isEmpty( ) ? doc->GetDisplayName( ) : doc->GetFilePath( );
+                    return doc->GetFilePath( ).isEmpty( ) ? doc->GetDisplayName( ) : QDir::toNativeSeparators( doc->GetFilePath( ) );
                 }
             }
             return QStringLiteral( "%1 — %2 %3" ).arg( node->label, node->info, node->offsetOrSize ).trimmed( );

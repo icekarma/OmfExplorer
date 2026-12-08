@@ -7,6 +7,7 @@
 #include <limits>
 #include <utility>
 
+#include <QDir>
 #include <QFileInfo>
 
 namespace OmfExplorer {
@@ -48,27 +49,28 @@ namespace OmfExplorer {
         QString const&                filePath,
         Omf::ChecksumValidation const checksumValidation
     ) {
-        std::filesystem::path const fsPath { QStringToFsPath( filePath ) };
+        std::string const           displayPath { QDir::toNativeSeparators( filePath ).toStdString( ) };
+        std::filesystem::path const fsPath      { QStringToFsPath( filePath ) };
         std::ifstream               stream( fsPath, std::ios::binary | std::ios::ate );
         if ( !stream ) {
-            throw Omf::OmfException( "Failed to open file: " + filePath.toStdString( ) );
+            throw Omf::OmfException( "Failed to open file: " + displayPath );
         }
 
         std::streampos const endPos { stream.tellg( ) };
         if ( endPos < std::streampos { 0 } ) {
-            throw Omf::OmfException( "Failed to determine file size: " + filePath.toStdString( ) );
+            throw Omf::OmfException( "Failed to determine file size: " + displayPath );
         }
 
         auto const fileSize64 { static_cast<std::uint64_t>( endPos ) };
         if ( fileSize64 > static_cast<std::uint64_t>( std::numeric_limits<std::size_t>::max( ) ) ) {
-            throw Omf::OmfException( "File is too large to load into memory: " + filePath.toStdString( ) );
+            throw Omf::OmfException( "File is too large to load into memory: " + displayPath );
         }
 
         std::size_t const      fileSize { static_cast<std::size_t>( fileSize64 ) };
         std::vector<std::byte> rawBytes( fileSize );
         stream.seekg( 0, std::ios::beg );
         if ( ( fileSize > 0u ) && !stream.read( reinterpret_cast<char*>( rawBytes.data( ) ), static_cast<std::streamsize>( fileSize ) ) ) {
-            throw Omf::OmfException( "Failed to read file: " + filePath.toStdString( ) );
+            throw Omf::OmfException( "Failed to read file: " + displayPath );
         }
 
         std::vector<Omf::OmfChecksumWarning> warnings;
@@ -152,17 +154,18 @@ namespace OmfExplorer {
         saveOpts.rebuildMsLibOnSave = true;
 
         std::vector<std::byte> serialized { _file.SerializeToMemory( saveOpts ) };
-        std::filesystem::path const fsPath { QStringToFsPath( destPath ) };
+        std::string const           displayDest { QDir::toNativeSeparators( destPath ).toStdString( ) };
+        std::filesystem::path const fsPath      { QStringToFsPath( destPath ) };
         std::ofstream out( fsPath, std::ios::binary | std::ios::trunc );
         if ( !out ) {
-            throw Omf::OmfException( "Failed to open output file for writing: " + destPath.toStdString( ) );
+            throw Omf::OmfException( "Failed to open output file for writing: " + displayDest );
         }
         if ( !serialized.empty( ) ) {
             out.write( reinterpret_cast<char const*>( serialized.data( ) ), static_cast<std::streamsize>( serialized.size( ) ) );
         }
         out.flush( );
         if ( !out ) {
-            throw Omf::OmfException( "Failed to write output file: " + destPath.toStdString( ) );
+            throw Omf::OmfException( "Failed to write output file: " + displayDest );
         }
 
         // Reload cleanly from the saved bytes so dirty flags and checksums reflect disk state
