@@ -16,6 +16,7 @@ namespace OmfExplorer {
 
     class ComentEditorWidget;
     class DataFixupOverlayWidget;
+    class DisassemblyViewWidget;
     class FixuppBuilderWidget;
     class SegdefDesignerWidget;
 
@@ -36,6 +37,7 @@ namespace OmfExplorer {
 
         void ShowDecodedRecord( DecodedRecord const& decoded, RecordLocation const& location = { } );
         void Clear( );
+        void SelectDisasmInstructionForDataOffset( RecordLocation const& dataLocation, std::size_t const dataByteOffset );
 
         // Used internally by the typed item delegate
         bool CommitFieldEdit( QTreeWidgetItem* const item, QVariant const& newValue );
@@ -47,6 +49,7 @@ namespace OmfExplorer {
 
         void NavigateToLocation( RecordLocation location );
         void RecordModified( RecordLocation location );
+        void InstructionByteRangeSelected( RecordLocation dataLocation, std::size_t dataByteOffset, std::size_t length );
 
     private:
 
@@ -77,6 +80,7 @@ namespace OmfExplorer {
         FixuppBuilderWidget*    _fixuppBuilder      { nullptr };
         ComentEditorWidget*     _comentEditor       { nullptr };
         DataFixupOverlayWidget* _dataOverlay        { nullptr };
+        DisassemblyViewWidget*  _disasmView         { nullptr };
 
         QString                 _pendingListKey;
         QString                 _pendingFieldKey;

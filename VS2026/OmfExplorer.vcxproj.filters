@@ -13,6 +13,8 @@
   <ItemGroup>
     <QtMoc Include="..\src\ui\AddRecordDialog.h"><Filter>Header Files</Filter></QtMoc>
     <QtMoc Include="..\src\ui\DiagnosticsWidget.h"><Filter>Header Files</Filter></QtMoc>
+    <QtMoc Include="..\src\ui\DiffDialog.h"><Filter>Header Files</Filter></QtMoc>
+    <QtMoc Include="..\src\ui\DisassemblyViewWidget.h"><Filter>Header Files</Filter></QtMoc>
     <QtMoc Include="..\src\ui\ExportDialogs.h"><Filter>Header Files</Filter></QtMoc>
     <QtMoc Include="..\src\ui\HexViewWidget.h"><Filter>Header Files</Filter></QtMoc>
     <QtMoc Include="..\src\ui\MainWindow.h"><Filter>Header Files</Filter></QtMoc>
@@ -26,6 +28,8 @@
     <ClCompile Include="..\src\main.cpp"><Filter>Source Files</Filter></ClCompile>
     <ClCompile Include="..\src\ui\AddRecordDialog.cpp"><Filter>Source Files</Filter></ClCompile>
     <ClCompile Include="..\src\ui\DiagnosticsWidget.cpp"><Filter>Source Files</Filter></ClCompile>
+    <ClCompile Include="..\src\ui\DiffDialog.cpp"><Filter>Source Files</Filter></ClCompile>
+    <ClCompile Include="..\src\ui\DisassemblyViewWidget.cpp"><Filter>Source Files</Filter></ClCompile>
     <ClCompile Include="..\src\ui\ExportDialogs.cpp"><Filter>Source Files</Filter></ClCompile>
     <ClCompile Include="..\src\ui\HexViewWidget.cpp"><Filter>Source Files</Filter></ClCompile>
     <ClCompile Include="..\src\ui\MainWindow.cpp"><Filter>Source Files</Filter></ClCompile>

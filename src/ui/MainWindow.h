@@ -105,6 +105,8 @@ namespace OmfExplorer {
         void _OnExplodeArchive( );
 
         void _OnRenameSymbol( QByteArray const& initialRawName = { } );
+        void _OnDiffAgainstOriginal( );
+        void _OnCompareFilesOrModules( );
         void _OnRepairAllChecksums( );
 
         void _OnTreeSelectionChanged( );
@@ -153,6 +155,8 @@ namespace OmfExplorer {
         QAction*               _extractModAct    { nullptr };
         QAction*               _explodeLibAct    { nullptr };
         QAction*               _renameSymAct     { nullptr };
+        QAction*               _diffOrigAct      { nullptr };
+        QAction*               _compareFilesAct  { nullptr };
         QAction*               _repairChksumAct  { nullptr };
         QAction*               _flatModeAct      { nullptr };
         QAction*               _groupedModeAct   { nullptr };

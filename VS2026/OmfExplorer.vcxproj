@@ -85,7 +85,7 @@
       <SubSystem>Windows</SubSystem>
       <GenerateDebugInformation>true</GenerateDebugInformation>
       <AdditionalLibraryDirectories>$(SolutionDir)lib\$(Platform)\$(Configuration)\;%(AdditionalLibraryDirectories)</AdditionalLibraryDirectories>
-      <AdditionalDependencies>OmfExplorerCore.lib;omf.lib;%(AdditionalDependencies)</AdditionalDependencies>
+      <AdditionalDependencies>OmfExplorerCore.lib;omf.lib;zydis.lib;%(AdditionalDependencies)</AdditionalDependencies>
     </Link>
     <Manifest>
       <AdditionalManifestFiles>win32.manifest;%(AdditionalManifestFiles)</AdditionalManifestFiles>
@@ -113,7 +113,7 @@
       <OptimizeReferences>true</OptimizeReferences>
       <GenerateDebugInformation>true</GenerateDebugInformation>
       <AdditionalLibraryDirectories>$(SolutionDir)lib\$(Platform)\$(Configuration)\;%(AdditionalLibraryDirectories)</AdditionalLibraryDirectories>
-      <AdditionalDependencies>OmfExplorerCore.lib;omf.lib;%(AdditionalDependencies)</AdditionalDependencies>
+      <AdditionalDependencies>OmfExplorerCore.lib;omf.lib;zydis.lib;%(AdditionalDependencies)</AdditionalDependencies>
     </Link>
     <Manifest>
       <AdditionalManifestFiles>win32.manifest;%(AdditionalManifestFiles)</AdditionalManifestFiles>
@@ -122,6 +122,8 @@
   <ItemGroup>
     <QtMoc Include="..\src\ui\AddRecordDialog.h" />
     <QtMoc Include="..\src\ui\DiagnosticsWidget.h" />
+    <QtMoc Include="..\src\ui\DiffDialog.h" />
+    <QtMoc Include="..\src\ui\DisassemblyViewWidget.h" />
     <QtMoc Include="..\src\ui\ExportDialogs.h" />
     <QtMoc Include="..\src\ui\HexViewWidget.h" />
     <QtMoc Include="..\src\ui\MainWindow.h" />
@@ -135,6 +137,8 @@
     <ClCompile Include="..\src\main.cpp" />
     <ClCompile Include="..\src\ui\AddRecordDialog.cpp" />
     <ClCompile Include="..\src\ui\DiagnosticsWidget.cpp" />
+    <ClCompile Include="..\src\ui\DiffDialog.cpp" />
+    <ClCompile Include="..\src\ui\DisassemblyViewWidget.cpp" />
     <ClCompile Include="..\src\ui\ExportDialogs.cpp" />
     <ClCompile Include="..\src\ui\HexViewWidget.cpp" />
     <ClCompile Include="..\src\ui\MainWindow.cpp" />
@@ -150,6 +154,9 @@
     </ProjectReference>
     <ProjectReference Include="..\external\libomf\VS2026\LibOmf.vcxproj">
       <Project>{A4B7C2D1-8E3F-4B5A-9C1D-2E6F7A8B9C0D}</Project>
+    </ProjectReference>
+    <ProjectReference Include="Zydis.vcxproj">
+      <Project>{E4B1F7C3-8D50-4F2E-B1A4-4D5E6F708192}</Project>
     </ProjectReference>
   </ItemGroup>
   <Import Project="$(VCTargetsPath)\Microsoft.Cpp.targets" />

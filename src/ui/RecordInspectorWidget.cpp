@@ -1,6 +1,8 @@
 #include "ui/RecordInspectorWidget.h"
 
 #include "core/UndoCommands.h"
+#include "disasm/X86Disassembler.h"
+#include "ui/DisassemblyViewWidget.h"
 #include "ui/SpecializedEditors.h"
 
 #include <algorithm>
@@ -262,20 +264,24 @@ namespace OmfExplorer {
 
         _tabs->addTab( propPage, QStringLiteral( "Properties" ) );
 
-        // Specialized editor widgets (attached dynamically as Tab 1 when matching record is selected)
+        // Specialized editor widgets (attached dynamically as tabs when matching record is selected)
         _segdefDesigner = new SegdefDesignerWidget( _workspace, this );
         _fixuppBuilder  = new FixuppBuilderWidget( _workspace, this );
         _comentEditor   = new ComentEditorWidget( _workspace, this );
         _dataOverlay    = new DataFixupOverlayWidget( _workspace, this );
+        _disasmView     = new DisassemblyViewWidget( _workspace, this );
         _segdefDesigner->hide( );
         _fixuppBuilder->hide( );
         _comentEditor->hide( );
         _dataOverlay->hide( );
+        _disasmView->hide( );
 
-        connect( _segdefDesigner, &SegdefDesignerWidget::RecordModified,     this, &RecordInspectorWidget::RecordModified );
-        connect( _fixuppBuilder,  &FixuppBuilderWidget::RecordModified,      this, &RecordInspectorWidget::RecordModified );
-        connect( _comentEditor,   &ComentEditorWidget::RecordModified,       this, &RecordInspectorWidget::RecordModified );
-        connect( _dataOverlay,    &DataFixupOverlayWidget::NavigateToLocation, this, &RecordInspectorWidget::NavigateToLocation );
+        connect( _segdefDesigner, &SegdefDesignerWidget::RecordModified,               this, &RecordInspectorWidget::RecordModified               );
+        connect( _fixuppBuilder,  &FixuppBuilderWidget::RecordModified,                this, &RecordInspectorWidget::RecordModified               );
+        connect( _comentEditor,   &ComentEditorWidget::RecordModified,                 this, &RecordInspectorWidget::RecordModified               );
+        connect( _dataOverlay,    &DataFixupOverlayWidget::NavigateToLocation,         this, &RecordInspectorWidget::NavigateToLocation           );
+        connect( _disasmView,     &DisassemblyViewWidget::NavigateToLocation,          this, &RecordInspectorWidget::NavigateToLocation           );
+        connect( _disasmView,     &DisassemblyViewWidget::InstructionByteRangeSelected, this, &RecordInspectorWidget::InstructionByteRangeSelected );
 
         connect( _tree, &QTreeWidget::itemDoubleClicked,    this, &RecordInspectorWidget::_OnItemDoubleClicked );
         connect( _tree, &QTreeWidget::currentItemChanged,   this, [this]( QTreeWidgetItem*, QTreeWidgetItem* ) { _UpdateListButtons( ); } );
@@ -387,8 +393,15 @@ namespace OmfExplorer {
         _titleLabel->setText( QStringLiteral( "OMF Explorer" ) );
         _subtitleLabel->setText( QStringLiteral( "Open one or more .obj or .lib files to begin inspecting and editing." ) );
         _tree->clear( );
+        _disasmView->Clear( );
         _UpdateListButtons( );
         _UpdateSpecializedTab( );
+    }
+
+    void RecordInspectorWidget::SelectDisasmInstructionForDataOffset( RecordLocation const& dataLocation, std::size_t const dataByteOffset ) {
+        if ( _disasmView != nullptr ) {
+            _disasmView->SelectInstructionForDataOffset( dataLocation, dataByteOffset );
+        }
     }
 
     void RecordInspectorWidget::_AddFieldItems( QTreeWidgetItem* const parentItem, std::vector<DecodedField> const& fields ) {
@@ -463,7 +476,7 @@ namespace OmfExplorer {
     }
 
     void RecordInspectorWidget::_UpdateSpecializedTab( ) {
-        int const prevTabIdx { _tabs->currentIndex( ) };
+        QString const prevTabTitle { ( _tabs->currentIndex( ) >= 0 ) ? _tabs->tabText( _tabs->currentIndex( ) ) : QString { } };
         while ( _tabs->count( ) > 1 ) {
             QWidget* const w { _tabs->widget( 1 ) };
             _tabs->removeTab( 1 );
@@ -505,8 +518,17 @@ namespace OmfExplorer {
             _tabs->addTab( _dataOverlay, QStringLiteral( "Attached Fixups" ) );
         }
 
-        if ( ( prevTabIdx == 1 ) && ( _tabs->count( ) > 1 ) ) {
-            _tabs->setCurrentIndex( 1 );
+        if ( X86Disassembler::CanDisassembleRecord( rec ) ) {
+            _disasmView->LoadRecord( _location );
+            _disasmView->show( );
+            _tabs->addTab( _disasmView, QStringLiteral( "Disassembly" ) );
+        }
+
+        for ( int t { 1 }; t < _tabs->count( ); ++t ) {
+            if ( _tabs->tabText( t ) == prevTabTitle ) {
+                _tabs->setCurrentIndex( t );
+                break;
+            }
         }
     }
 

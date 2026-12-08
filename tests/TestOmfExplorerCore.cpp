@@ -13,6 +13,8 @@
 #include "core/UndoCommands.h"
 #include "core/WorkspaceSymbolIndex.h"
 #include "core/WorkspaceTreeModel.h"
+#include "diff/OmfDiffEngine.h"
+#include "disasm/X86Disassembler.h"
 
 #include <omf/Omf.h>
 
@@ -768,6 +770,184 @@ void TestOmfExplorerCore::TestReportExporterDumpAndCatalog( ) {
     QFile f( outPath );
     QVERIFY( f.open( QIODevice::ReadOnly | QIODevice::Text ) );
     QCOMPARE( QString::fromUtf8( f.readAll( ) ), md );
+}
+
+void TestOmfExplorerCore::TestX86Disassembler16And32BitWithAnnotations( ) {
+    // 1. 16-bit USE16 module with PUBDEF label, LINNUM line number, LEDATA code, and FIXUPP
+    Omf::OmfModule mod16;
+    mod16.AddRecord( std::make_unique<Omf::OmfHeaderRecord>( "CODE16.ASM", false ) );
+
+    auto lnames16 { std::make_unique<Omf::OmfLnamesRecord>( false ) };
+    lnames16->AddName( "" );
+    lnames16->AddName( "_TEXT" );
+    lnames16->AddName( "CODE" );
+    mod16.AddRecord( std::move( lnames16 ) );
+
+    auto seg16 { std::make_unique<Omf::OmfSegdefRecord>( false ) };
+    seg16->SetSegmentNameIndex( Omf::NameIndex { 2u } );
+    seg16->SetClassNameIndex( Omf::NameIndex { 3u } );
+    seg16->SetSegmentLength( 4u );
+    seg16->SetUse32( false );
+    mod16.AddRecord( std::move( seg16 ) ); // record 2
+
+    auto ext16 { std::make_unique<Omf::OmfExtdefRecord>( Omf::RecordType::Extdef ) };
+    ext16->AddSymbol( Omf::OmfExtdefRecord::ExternalSymbol { "_printf", Omf::TypeIndex { 0u } } );
+    mod16.AddRecord( std::move( ext16 ) ); // record 3
+
+    auto pub16 { std::make_unique<Omf::OmfPubdefRecord>( Omf::RecordType::Pubdef ) };
+    pub16->SetBaseSegment( Omf::SegmentIndex { 1u } );
+    pub16->AddSymbol( Omf::OmfPubdefRecord::PublicSymbol { "_entry16", 0u, Omf::TypeIndex { 0u } } );
+    mod16.AddRecord( std::move( pub16 ) ); // record 4
+
+    auto lin16 { std::make_unique<Omf::OmfLinnumRecord>( false ) };
+    lin16->SetBaseSegment( Omf::SegmentIndex { 1u } );
+    lin16->AddEntry( Omf::OmfLinnumRecord::LineNumberEntry { 42u, 0u } );
+    mod16.AddRecord( std::move( lin16 ) ); // record 5
+
+    // 16-bit x86: E8 00 00 (call near rel16) + C3 (ret)
+    mod16.AddRecord( std::make_unique<Omf::OmfLedataRecord>(
+        Omf::SegmentIndex { 1u },
+        0u,
+        std::vector<std::byte> { std::byte { 0xE8 }, std::byte { 0x00 }, std::byte { 0x00 }, std::byte { 0xC3 } },
+        false
+    ) ); // record 6
+
+    auto fix16 { std::make_unique<Omf::OmfFixuppRecord>( false ) };
+    Omf::OmfFixuppRecord::FixupSubrecord fs;
+    fs.isSegmentRelative           = false;
+    fs.location                    = Omf::FixupLocationType::Offset16;
+    fs.dataRecordOffset            = 1u;
+    fs.target.frameMethodOrThread  = static_cast<std::uint8_t>( Omf::FrameMethod::TargetSeg );
+    fs.target.targetMethodOrThread = static_cast<std::uint8_t>( Omf::TargetMethod::ExternalNoDisp );
+    fs.target.targetDatum          = 1u; // _printf
+    fix16->AddSubrecord( fs );
+    mod16.AddRecord( std::move( fix16 ) ); // record 7
+
+    mod16.AddRecord( std::make_unique<Omf::OmfModendRecord>( false ) );
+
+    Omf::OmfFile file16;
+    file16.AddModule( std::move( mod16 ) );
+    auto doc16 { OmfExplorer::OmfDocument::FromOmfFile( QStringLiteral( "code16.obj" ), std::move( file16 ) ) };
+
+    OmfExplorer::DisasmOptions opts;
+    auto const res16 { OmfExplorer::X86Disassembler::Disassemble( *doc16, OmfExplorer::RecordLocation { 0, 0, 6, false, false }, opts ) };
+    QVERIFY( !res16.resolved32Bit );
+    QCOMPARE( static_cast<int>( res16.instructions.size( ) ), 2 );
+    QVERIFY( res16.instructions[0].text.startsWith( QStringLiteral( "call" ), Qt::CaseInsensitive ) );
+    QCOMPARE( res16.instructions[0].length, std::uint8_t { 3u } );
+    QVERIFY( res16.instructions[0].labels.contains( QStringLiteral( "_entry16" ) ) );
+    QCOMPARE( static_cast<int>( res16.instructions[0].lineNumbers.size( ) ), 1 );
+    QCOMPARE( res16.instructions[0].lineNumbers[0], std::uint16_t { 42u } );
+    QCOMPARE( static_cast<int>( res16.instructions[0].fixups.size( ) ), 1 );
+    QVERIFY( res16.instructions[0].fixups[0].targetSummary.contains( QStringLiteral( "_printf" ) ) );
+    QCOMPARE( res16.instructions[1].text.toLower( ), QStringLiteral( "ret" ) );
+
+    QString const formatted { OmfExplorer::X86Disassembler::FormatAsText( res16, true, true ) };
+    QVERIFY( formatted.contains( QStringLiteral( "; Line 42" ) ) );
+    QVERIFY( formatted.contains( QStringLiteral( "_entry16:" ) ) );
+    QVERIFY( formatted.contains( QStringLiteral( "_printf" ) ) );
+
+    // 2. 32-bit USE32 module disassembled via SEGDEF (whole-segment mode)
+    Omf::OmfModule mod32;
+    mod32.AddRecord( std::make_unique<Omf::OmfHeaderRecord>( "CODE32.C", false ) );
+    auto lnames32 { std::make_unique<Omf::OmfLnamesRecord>( false ) };
+    lnames32->AddName( "" );
+    lnames32->AddName( "FLAT_TEXT" );
+    mod32.AddRecord( std::move( lnames32 ) );
+
+    auto seg32 { std::make_unique<Omf::OmfSegdefRecord>( true ) };
+    seg32->SetSegmentNameIndex( Omf::NameIndex { 2u } );
+    seg32->SetSegmentLength( 8u );
+    seg32->SetUse32( true );
+    mod32.AddRecord( std::move( seg32 ) ); // record 2
+
+    // 32-bit x86 prologue/epilogue: push ebp; mov ebp, esp; sub esp, 0x10; leave; ret
+    mod32.AddRecord( std::make_unique<Omf::OmfLedataRecord>(
+        Omf::SegmentIndex { 1u },
+        0u,
+        std::vector<std::byte> {
+            std::byte { 0x55 },
+            std::byte { 0x89 }, std::byte { 0xE5 },
+            std::byte { 0x83 }, std::byte { 0xEC }, std::byte { 0x10 },
+            std::byte { 0xC9 },
+            std::byte { 0xC3 }
+        },
+        true
+    ) );
+    mod32.AddRecord( std::make_unique<Omf::OmfModendRecord>( true ) );
+
+    Omf::OmfFile file32;
+    file32.AddModule( std::move( mod32 ) );
+    auto doc32 { OmfExplorer::OmfDocument::FromOmfFile( QStringLiteral( "code32.obj" ), std::move( file32 ) ) };
+
+    opts.syntax = OmfExplorer::DisasmSyntax::Masm;
+    auto const res32 { OmfExplorer::X86Disassembler::Disassemble( *doc32, OmfExplorer::RecordLocation { 0, 0, 2, false, false }, opts ) };
+    QVERIFY( res32.resolved32Bit );
+    QCOMPARE( static_cast<int>( res32.instructions.size( ) ), 5 );
+    QCOMPARE( res32.instructions[0].text.toLower( ), QStringLiteral( "push ebp" ) );
+    QCOMPARE( res32.instructions[1].text.toLower( ), QStringLiteral( "mov ebp, esp" ) );
+    QCOMPARE( res32.instructions[4].text.toLower( ), QStringLiteral( "ret" ) );
+}
+
+void TestOmfExplorerCore::TestOmfDiffEngineOriginalAndTwoModules( ) {
+    Omf::OmfFile origFile;
+    origFile.AddModule( MakeProviderModule( ) );
+    std::vector<std::byte> const origBytes { origFile.SerializeToMemory( ) };
+    auto doc { OmfExplorer::OmfDocument::FromOmfFile( QStringLiteral( "diff.obj" ), Omf::OmfFile::LoadFromMemory( origBytes ), origBytes ) };
+
+    OmfExplorer::DisplaySettings settings;
+
+    // 1. Unmodified document must have 0 differences vs. original
+    auto const cleanDiff { OmfExplorer::OmfDiffEngine::DiffAgainstOriginal( *doc, settings ) };
+    QVERIFY( !cleanDiff.HasError( ) );
+    QVERIFY( !cleanDiff.HasDifferences( ) );
+    QCOMPARE( cleanDiff.unchangedCount, 8 );
+
+    // 2. Modify PUBDEF (record 4) and insert a COMENT at record 1
+    OmfExplorer::RecordLocation const pubLoc { 0, 0, 4, false, false };
+    auto pubClone { doc->GetRecordAt( pubLoc )->Clone( ) };
+    auto syms { pubClone->As<Omf::OmfPubdefRecord>( )->GetSymbols( ) };
+    syms[0].name = "_diffed_func";
+    pubClone->As<Omf::OmfPubdefRecord>( )->SetSymbols( std::move( syms ) );
+    doc->GetUndoStack( ).Push( std::make_unique<OmfExplorer::ModifyRecordCommand>( doc.get( ), pubLoc, std::move( pubClone ), QStringLiteral( "Edit PUBDEF" ) ) );
+    doc->GetUndoStack( ).Push( std::make_unique<OmfExplorer::InsertRecordCommand>(
+        doc.get( ),
+        0,
+        1,
+        std::make_unique<Omf::OmfComentRecord>( false, false, 0x00u, std::vector<std::byte> { std::byte { 'X' } } ),
+        QStringLiteral( "Add COMENT" )
+    ) );
+
+    auto const editedDiff { OmfExplorer::OmfDiffEngine::DiffAgainstOriginal( *doc, settings ) };
+    QVERIFY( !editedDiff.HasError( ) );
+    QVERIFY( editedDiff.HasDifferences( ) );
+    QCOMPARE( editedDiff.addedCount,    1 );
+    QCOMPARE( editedDiff.modifiedCount, 1 );
+    QCOMPARE( editedDiff.removedCount,  0 );
+
+    // Verify field-level diff catches the renamed symbol inside the Modified PUBDEF row
+    bool foundPubFieldDiff { false };
+    for ( auto const& row : editedDiff.rows ) {
+        if ( row.kind == OmfExplorer::DiffKind::Modified ) {
+            QVERIFY( row.differingByteCount > 0u );
+            auto const fieldDiffs { OmfExplorer::OmfDiffEngine::BuildFieldDiff( row.leftDecoded, row.rightDecoded ) };
+            for ( auto const& fd : fieldDiffs ) {
+                if ( ( fd.kind == OmfExplorer::DiffKind::Modified ) && fd.rightValue.contains( QStringLiteral( "_diffed_func" ) ) ) {
+                    foundPubFieldDiff = true;
+                }
+            }
+        }
+    }
+    QVERIFY( foundPubFieldDiff );
+
+    // 3. Compare two distinct modules (Provider vs. Consumer)
+    Omf::OmfFile twoModFile;
+    twoModFile.AddModule( MakeProviderModule( ) );
+    twoModFile.AddModule( MakeConsumerModule( ) );
+    auto twoDoc { OmfExplorer::OmfDocument::FromOmfFile( QStringLiteral( "two.lib" ), std::move( twoModFile ) ) };
+    auto const modDiff { OmfExplorer::OmfDiffEngine::DiffModules( *twoDoc, 0, *twoDoc, 1, settings ) };
+    QVERIFY( !modDiff.HasError( ) );
+    QVERIFY( modDiff.HasDifferences( ) );
 }
 
 QTEST_GUILESS_MAIN( TestOmfExplorerCore )

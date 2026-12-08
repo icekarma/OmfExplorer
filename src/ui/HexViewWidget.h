@@ -49,6 +49,8 @@ namespace OmfExplorer {
             bool const             checksumValid   = true
         );
         void SetHighlightSpans( std::vector<HexHighlightSpan> spans );
+        void SetSelectionRange( std::size_t const startByte, std::size_t const length );
+        void ClearSelectionRange( );
         void Clear( );
         void SetCodePage( Omf::CodePage const codePage );
 
@@ -64,6 +66,7 @@ namespace OmfExplorer {
     signals:
 
         void PendingEditsChanged( bool hasPending );
+        void ByteClicked( std::size_t byteOffset );
 
     protected:
 
@@ -92,6 +95,8 @@ namespace OmfExplorer {
         bool                          _checksumValid  { true  };
         bool                          _editable       { false };
         std::size_t                   _cursorByte     { 0u    };
+        std::size_t                   _selStart       { 0u    };
+        std::size_t                   _selLength      { 0u    };
         bool                          _lowNibble      { false };
         Omf::CodePage                 _codePage       {       };
         int                           _charWidth      { 8     };
@@ -137,10 +142,12 @@ namespace OmfExplorer {
 
         void Clear( );
         void SetCodePage( Omf::CodePage const codePage );
+        void HighlightDataByteRange( RecordLocation const& dataLocation, std::size_t const dataByteOffset, std::size_t const length );
 
     signals:
 
         void RecordModified( RecordLocation location );
+        void DataByteSelected( RecordLocation location, std::size_t dataByteOffset );
 
     private:
 
@@ -174,7 +181,8 @@ namespace OmfExplorer {
         bool                          _expandedTrunc  { false };
         bool                          _isRecordMode   { false };
         bool                          _checksumValid  { true  };
-        std::size_t                   _baseOffset     { 0u    };
+        std::size_t                   _baseOffset      { 0u    };
+        std::size_t                   _dataStartOffset { 0u    };
         QString                       _summaryPrefix;
 
     };

@@ -19,6 +19,8 @@
     <ClInclude Include="..\src\core\RecordSchema.h"><Filter>Header Files</Filter></ClInclude>
     <ClInclude Include="..\src\core\ReportExporter.h"><Filter>Header Files</Filter></ClInclude>
     <ClInclude Include="..\src\core\SymbolRenamer.h"><Filter>Header Files</Filter></ClInclude>
+    <ClInclude Include="..\src\diff\OmfDiffEngine.h"><Filter>Header Files</Filter></ClInclude>
+    <ClInclude Include="..\src\disasm\X86Disassembler.h"><Filter>Header Files</Filter></ClInclude>
     <QtMoc Include="..\src\core\IntegrityValidator.h"><Filter>Header Files</Filter></QtMoc>
     <QtMoc Include="..\src\core\OmfWorkspace.h"><Filter>Header Files</Filter></QtMoc>
     <QtMoc Include="..\src\core\UndoCommands.h"><Filter>Header Files</Filter></QtMoc>
@@ -39,5 +41,7 @@
     <ClCompile Include="..\src\core\UndoCommands.cpp"><Filter>Source Files</Filter></ClCompile>
     <ClCompile Include="..\src\core\WorkspaceSymbolIndex.cpp"><Filter>Source Files</Filter></ClCompile>
     <ClCompile Include="..\src\core\WorkspaceTreeModel.cpp"><Filter>Source Files</Filter></ClCompile>
+    <ClCompile Include="..\src\diff\OmfDiffEngine.cpp"><Filter>Source Files</Filter></ClCompile>
+    <ClCompile Include="..\src\disasm\X86Disassembler.cpp"><Filter>Source Files</Filter></ClCompile>
   </ItemGroup>
 </Project>

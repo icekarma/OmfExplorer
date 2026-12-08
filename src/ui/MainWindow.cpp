@@ -7,6 +7,7 @@
 #include "core/UndoCommands.h"
 #include "ui/AddRecordDialog.h"
 #include "ui/DiagnosticsWidget.h"
+#include "ui/DiffDialog.h"
 #include "ui/ExportDialogs.h"
 #include "ui/HexViewWidget.h"
 #include "ui/NewLibDialog.h"
@@ -75,9 +76,11 @@ namespace OmfExplorer {
         _statusSummary = new QLabel( QStringLiteral( "Ready" ), this );
         statusBar( )->addPermanentWidget( _statusSummary );
 
-        connect( _inspector,         &RecordInspectorWidget::NavigateToLocation, this, &MainWindow::_OnNavigateToLocation );
-        connect( _inspector,         &RecordInspectorWidget::RecordModified,     this, &MainWindow::_OnRecordModified     );
-        connect( _hexWidget,         &HexDockWidget::RecordModified,             this, &MainWindow::_OnRecordModified     );
+        connect( _inspector,         &RecordInspectorWidget::NavigateToLocation,          this,       &MainWindow::_OnNavigateToLocation                         );
+        connect( _inspector,         &RecordInspectorWidget::RecordModified,              this,       &MainWindow::_OnRecordModified                             );
+        connect( _inspector,         &RecordInspectorWidget::InstructionByteRangeSelected, _hexWidget, &HexDockWidget::HighlightDataByteRange                    );
+        connect( _hexWidget,         &HexDockWidget::RecordModified,                      this,       &MainWindow::_OnRecordModified                             );
+        connect( _hexWidget,         &HexDockWidget::DataByteSelected,                    _inspector, &RecordInspectorWidget::SelectDisasmInstructionForDataOffset );
         connect( _catalogWidget,     &SymbolCatalogWidget::NavigateToLocation,   this, &MainWindow::_OnNavigateToLocation );
         connect( _catalogWidget,     &SymbolCatalogWidget::RequestRenameSymbol,  this, &MainWindow::_OnRenameSymbol       );
         connect( _diagnosticsWidget, &DiagnosticsWidget::NavigateToLocation,     this, &MainWindow::_OnNavigateToLocation );
@@ -290,6 +293,9 @@ namespace OmfExplorer {
         // Tools menu
         QMenu* const toolsMenu { menuBar( )->addMenu( QStringLiteral( "&Tools" ) ) };
         _renameSymAct    = toolsMenu->addAction( QStringLiteral( "Rename &Symbol..." ), QKeySequence( Qt::CTRL | Qt::Key_R ), this, [this]( ) { _OnRenameSymbol( ); } );
+        toolsMenu->addSeparator( );
+        _diffOrigAct     = toolsMenu->addAction( QStringLiteral( "&Diff Active File Against Original..." ),  this, &MainWindow::_OnDiffAgainstOriginal    );
+        _compareFilesAct = toolsMenu->addAction( QStringLiteral( "&Compare Open Files / Modules..." ),       this, &MainWindow::_OnCompareFilesOrModules  );
         toolsMenu->addSeparator( );
         _repairChksumAct = toolsMenu->addAction( QStringLiteral( "&Repair All Checksums (Active File)" ), this, &MainWindow::_OnRepairAllChecksums );
         toolsMenu->addAction( QStringLiteral( "Reset Smart Index Renumbering Prompt" ), this, [this]( ) {
@@ -602,6 +608,8 @@ namespace OmfExplorer {
         if ( _exportDumpAct    != nullptr ) { _exportDumpAct->setEnabled(    hasActive ); }
         if ( _exportCatalogAct != nullptr ) { _exportCatalogAct->setEnabled( hasWorkspaceDocs ); }
         if ( _renameSymAct     != nullptr ) { _renameSymAct->setEnabled(     hasWorkspaceDocs ); }
+        if ( _diffOrigAct      != nullptr ) { _diffOrigAct->setEnabled(      hasActive && !activeDoc->GetOriginalBytes( ).empty( ) ); }
+        if ( _compareFilesAct  != nullptr ) { _compareFilesAct->setEnabled(  hasWorkspaceDocs ); }
         if ( _importModAct     != nullptr ) { _importModAct->setEnabled(     hasActive ); }
         if ( _replaceModAct    != nullptr ) { _replaceModAct->setEnabled(    hasValidModIdx ); }
         if ( _removeModAct     != nullptr ) { _removeModAct->setEnabled(     hasValidModIdx ); }
@@ -1362,6 +1370,25 @@ namespace OmfExplorer {
 
         _workspace->NotifyDocumentChanged( selLoc.documentIndex );
         _OnNavigateToLocation( RecordLocation { selLoc.documentIndex, selLoc.moduleIndex, target, false, false } );
+    }
+
+    void MainWindow::_OnDiffAgainstOriginal( ) {
+        if ( _workspace->GetDocument( _activeDocIndex ) == nullptr ) {
+            return;
+        }
+        DiffDialog dlg( _workspace, DiffDialog::CompareMode::AgainstOriginal, _activeDocIndex, this );
+        dlg.exec( );
+    }
+
+    void MainWindow::_OnCompareFilesOrModules( ) {
+        if ( _workspace->GetDocumentCount( ) == 0 ) {
+            return;
+        }
+        DiffDialog::CompareMode const defaultMode {
+            ( _workspace->GetDocumentCount( ) > 1 ) ? DiffDialog::CompareMode::TwoFiles : DiffDialog::CompareMode::TwoModules
+        };
+        DiffDialog dlg( _workspace, defaultMode, _activeDocIndex, this );
+        dlg.exec( );
     }
 
     void MainWindow::_OnRepairAllChecksums( ) {

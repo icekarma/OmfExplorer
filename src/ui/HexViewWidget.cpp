@@ -113,6 +113,24 @@ namespace OmfExplorer {
         viewport( )->update( );
     }
 
+    void HexViewWidget::SetSelectionRange( std::size_t const startByte, std::size_t const length ) {
+        _selStart  = startByte;
+        _selLength = length;
+        if ( ( length > 0u ) && ( startByte < _bytes.size( ) ) ) {
+            _cursorByte = startByte;
+            _EnsureCursorVisible( );
+        }
+        viewport( )->update( );
+    }
+
+    void HexViewWidget::ClearSelectionRange( ) {
+        if ( _selLength > 0u ) {
+            _selStart  = 0u;
+            _selLength = 0u;
+            viewport( )->update( );
+        }
+    }
+
     void HexViewWidget::Clear( ) {
         _bytes.clear( );
         _originalBytes.clear( );
@@ -121,6 +139,8 @@ namespace OmfExplorer {
         _highlightFrame = false;
         _checksumValid  = true;
         _cursorByte     = 0u;
+        _selStart       = 0u;
+        _selLength      = 0u;
         _lowNibble      = false;
         _UpdateScrollbars( );
         viewport( )->update( );
@@ -270,6 +290,7 @@ namespace OmfExplorer {
                 _lowNibble  = false;
                 setFocus( );
                 viewport( )->update( );
+                emit ByteClicked( idx );
             }
         }
         QAbstractScrollArea::mousePressEvent( event );
@@ -415,6 +436,7 @@ namespace OmfExplorer {
         QColor const chksumOkBg  { QColor(  46, 160,  67,  48 ) };
         QColor const chksumBadBg { QColor( 220,  53,  69,  80 ) };
         QColor const fixupBg     { QColor( 147,  51, 234,  55 ) };
+        QColor const selectionBg { QColor(  37,  99, 235,  85 ) };
         QColor const modifiedBg  { QColor( 245, 158,  11,  75 ) };
         QColor const cursorBg    { pal.color( QPalette::Highlight ) };
         QColor const cursorFg    { pal.color( QPalette::HighlightedText ) };
@@ -450,11 +472,15 @@ namespace OmfExplorer {
                 int const xAscii   { xAsciiCol + static_cast<int>( col ) * _charWidth };
 
                 bool const isCursor   { _editable && ( idx == _cursorByte ) };
+                bool const isSelected { ( _selLength > 0u ) && ( idx >= _selStart ) && ( idx < ( _selStart + _selLength ) ) };
                 bool const isModified { ( idx >= _originalBytes.size( ) ) || ( _bytes[idx] != _originalBytes[idx] ) };
 
                 if ( isCursor ) {
                     painter.fillRect( xByte - 2, yTop, ( _charWidth * 2 ) + 4, _RowHeight( ), cursorBg );
                     painter.fillRect( xAscii,    yTop, _charWidth,              _RowHeight( ), cursorBg );
+                } else if ( isSelected ) {
+                    painter.fillRect( xByte - 2, yTop, ( _charWidth * 2 ) + 4, _RowHeight( ), selectionBg );
+                    painter.fillRect( xAscii,    yTop, _charWidth,              _RowHeight( ), selectionBg );
                 } else if ( isModified ) {
                     painter.fillRect( xByte - 2, yTop, ( _charWidth * 2 ) + 4, _RowHeight( ), modifiedBg );
                 } else if ( _highlightFrame ) {
@@ -541,6 +567,23 @@ namespace OmfExplorer {
         connect( _applyBtn,      &QPushButton::clicked, this, &HexDockWidget::_OnApplyHexEdits  );
         connect( _revertBtn,     &QPushButton::clicked, this, &HexDockWidget::_OnRevertHexEdits );
         connect( _hexView,       &HexViewWidget::PendingEditsChanged, this, [this]( bool ) { _UpdateEditControls( ); } );
+        connect( _hexView,       &HexViewWidget::ByteClicked,         this, [this]( std::size_t const idx ) {
+            if ( !_isRecordMode || !_location.IsValid( ) ) {
+                return;
+            }
+            if ( _mode == ViewMode::ExpandedIterated ) {
+                emit DataByteSelected( _location, idx );
+            } else if ( _mode == ViewMode::Payload ) {
+                if ( idx >= _dataStartOffset ) {
+                    emit DataByteSelected( _location, idx - _dataStartOffset );
+                }
+            } else if ( _mode == ViewMode::FramedRecord ) {
+                std::size_t const start { 3u + _dataStartOffset };
+                if ( ( idx >= start ) && ( idx < ( _framedBytes.size( ) - 1u ) ) ) {
+                    emit DataByteSelected( _location, idx - start );
+                }
+            }
+        } );
 
         _UpdateEditControls( );
     }
@@ -569,15 +612,15 @@ namespace OmfExplorer {
         _payloadBytes.assign( rawPayload.begin( ), rawPayload.end( ) );
         _framedBytes = record->SerializeRecord( Omf::ChecksumPolicy::PreserveOriginal );
 
-        // Build FIXUPP highlight spans for LEDATA records
+        // Build FIXUPP highlight spans and compute payload data start offset
         _payloadFixupSpans.clear( );
+        _dataStartOffset = ComputeDataStartInPayload( *record );
         if ( ( _workspace != nullptr ) && ( record->As<Omf::OmfLedataRecord>( ) != nullptr ) ) {
             if ( OmfDocument const* const doc { _workspace->GetDocument( location.documentIndex ) }; doc != nullptr ) {
-                std::size_t const dataStart { ComputeDataStartInPayload( *record ) };
-                auto const        fixups    { RecordSchema::CollectAttachedFixups( *doc, location, settings ) };
+                auto const fixups { RecordSchema::CollectAttachedFixups( *doc, location, settings ) };
                 for ( auto const& f : fixups ) {
                     _payloadFixupSpans.push_back( HexHighlightSpan {
-                        dataStart + f.byteOffset,
+                        _dataStartOffset + f.byteOffset,
                         f.byteLength,
                         QStringLiteral( "FIXUPP @+%1 (%2, %3): %4" )
                             .arg( FormatHex( f.byteOffset, 4 ), f.locationLabel, f.isSegmentRel ? QStringLiteral( "Seg-Rel" ) : QStringLiteral( "Self-Rel" ), f.targetSummary )
@@ -689,6 +732,23 @@ namespace OmfExplorer {
 
     void HexDockWidget::SetCodePage( Omf::CodePage const codePage ) {
         _hexView->SetCodePage( codePage );
+    }
+
+    void HexDockWidget::HighlightDataByteRange(
+        RecordLocation const& dataLocation,
+        std::size_t const     dataByteOffset,
+        std::size_t const     length
+    ) {
+        if ( !_isRecordMode || ( dataLocation != _location ) ) {
+            return;
+        }
+        if ( _mode == ViewMode::ExpandedIterated ) {
+            _hexView->SetSelectionRange( dataByteOffset, length );
+        } else if ( _mode == ViewMode::FramedRecord ) {
+            _hexView->SetSelectionRange( 3u + _dataStartOffset + dataByteOffset, length );
+        } else {
+            _hexView->SetSelectionRange( _dataStartOffset + dataByteOffset, length );
+        }
     }
 
     void HexDockWidget::_RefreshView( ) {

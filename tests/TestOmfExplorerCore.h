@@ -28,4 +28,8 @@ private slots:
     void TestSymbolRenamerCrossFileAndUndo( );
     void TestReportExporterDumpAndCatalog( );
 
+    // Milestone 4 tests
+    void TestX86Disassembler16And32BitWithAnnotations( );
+    void TestOmfDiffEngineOriginalAndTwoModules( );
+
 };

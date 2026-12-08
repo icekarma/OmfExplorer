@@ -83,7 +83,7 @@
       <SubSystem>Console</SubSystem>
       <GenerateDebugInformation>true</GenerateDebugInformation>
       <AdditionalLibraryDirectories>$(SolutionDir)lib\$(Platform)\$(Configuration)\;%(AdditionalLibraryDirectories)</AdditionalLibraryDirectories>
-      <AdditionalDependencies>OmfExplorerCore.lib;omf.lib;%(AdditionalDependencies)</AdditionalDependencies>
+      <AdditionalDependencies>OmfExplorerCore.lib;omf.lib;zydis.lib;%(AdditionalDependencies)</AdditionalDependencies>
     </Link>
   </ItemDefinitionGroup>
   <ItemDefinitionGroup Condition="'$(Configuration)|$(Platform)'=='Release|x64'">
@@ -108,7 +108,7 @@
       <OptimizeReferences>true</OptimizeReferences>
       <GenerateDebugInformation>true</GenerateDebugInformation>
       <AdditionalLibraryDirectories>$(SolutionDir)lib\$(Platform)\$(Configuration)\;%(AdditionalLibraryDirectories)</AdditionalLibraryDirectories>
-      <AdditionalDependencies>OmfExplorerCore.lib;omf.lib;%(AdditionalDependencies)</AdditionalDependencies>
+      <AdditionalDependencies>OmfExplorerCore.lib;omf.lib;zydis.lib;%(AdditionalDependencies)</AdditionalDependencies>
     </Link>
   </ItemDefinitionGroup>
   <ItemGroup>
@@ -123,6 +123,9 @@
     </ProjectReference>
     <ProjectReference Include="..\external\libomf\VS2026\LibOmf.vcxproj">
       <Project>{A4B7C2D1-8E3F-4B5A-9C1D-2E6F7A8B9C0D}</Project>
+    </ProjectReference>
+    <ProjectReference Include="Zydis.vcxproj">
+      <Project>{E4B1F7C3-8D50-4F2E-B1A4-4D5E6F708192}</Project>
     </ProjectReference>
   </ItemGroup>
   <Import Project="$(VCTargetsPath)\Microsoft.Cpp.targets" />
