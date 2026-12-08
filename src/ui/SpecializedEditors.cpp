@@ -82,10 +82,10 @@ namespace OmfExplorer {
         _alignCombo = new QComboBox( this );
         _alignCombo->addItem( QStringLiteral( "0 - Absolute (Frame + Offset)" ), 0u );
         _alignCombo->addItem( QStringLiteral( "1 - Byte Relocatable" ),          1u );
-        _alignCombo->addItem( QStringLiteral( "2 - Word Relocatable (2B)" ),     2u );
-        _alignCombo->addItem( QStringLiteral( "3 - Paragraph Relocatable (16B)" ), 3u );
-        _alignCombo->addItem( QStringLiteral( "4 - Page Relocatable (256B)" ),   4u );
-        _alignCombo->addItem( QStringLiteral( "5 - Dword Relocatable (4B)" ),    5u );
+        _alignCombo->addItem( QStringLiteral( "2 - Word Relocatable (2 bytes)" ),       2u );
+        _alignCombo->addItem( QStringLiteral( "3 - Paragraph Relocatable (16 bytes)" ), 3u );
+        _alignCombo->addItem( QStringLiteral( "4 - Page Relocatable (256 bytes)" ),     4u );
+        _alignCombo->addItem( QStringLiteral( "5 - Dword Relocatable (4 bytes)" ),      5u );
         _alignCombo->addItem( QStringLiteral( "6 - LTL Paragraph" ),             6u );
 
         _combineCombo = new QComboBox( this );
@@ -157,9 +157,9 @@ namespace OmfExplorer {
 
         _bigCheck->setChecked( seg->IsMaxLength( ) );
         _use32Check->setChecked( seg->IsUse32( ) );
-        _absFrameEdit->setText( QStringLiteral( "0x%1" ).arg( seg->GetAbsoluteFrame( ).value_or( 0u ), 4, 16, QLatin1Char( '0' ) ).toUpper( ) );
-        _absOffsetEdit->setText( QStringLiteral( "0x%1" ).arg( seg->GetAbsoluteOffset( ).value_or( 0u ), 2, 16, QLatin1Char( '0' ) ).toUpper( ) );
-        _lengthEdit->setText( QStringLiteral( "0x%1" ).arg( seg->GetSegmentLength( ), 0, 16 ).toUpper( ) );
+        _absFrameEdit->setText( FormatHex16( seg->GetAbsoluteFrame( ).value_or( 0u ) ) );
+        _absOffsetEdit->setText( FormatHex8( seg->GetAbsoluteOffset( ).value_or( 0u ) ) );
+        _lengthEdit->setText( FormatHex( seg->GetSegmentLength( ) ) );
 
         auto const names { doc->ListLogicalNames( location.moduleIndex, _workspace->GetDisplaySettings( ).codePage ) };
         PopulateNameCombo( _segNameCombo,   names, seg->GetSegmentNameIndex( ).value );
@@ -177,9 +177,9 @@ namespace OmfExplorer {
         std::uint8_t const p { static_cast<std::uint8_t>( _use32Check->isChecked( ) ? 1u : 0u ) };
         std::uint8_t const acbp { static_cast<std::uint8_t>( ( a << 5u ) | ( c << 2u ) | ( b << 1u ) | p ) };
 
-        _acbpByteLabel->setText( QStringLiteral( "ACBP = 0x%1 (binary %2)" )
-            .arg( acbp, 2, 16, QLatin1Char( '0' ) ).toUpper( )
-            .arg( acbp, 8,  2, QLatin1Char( '0' ) ) );
+        _acbpByteLabel->setText( QStringLiteral( "ACBP %1 (binary %2)" )
+            .arg( FormatHex8( acbp ) )
+            .arg( acbp, 8, 2, QLatin1Char( '0' ) ) );
 
         bool const isAbs { a == 0u };
         _absFrameEdit->setEnabled( isAbs );
@@ -347,7 +347,7 @@ namespace OmfExplorer {
             } else {
                 auto const& fs { std::get<Omf::OmfFixuppRecord::FixupSubrecord>( subs[i] ) };
                 _table->setItem( row, 1, new QTableWidgetItem( fs.isSegmentRelative ? QStringLiteral( "FIXUP (Seg)" ) : QStringLiteral( "FIXUP (Self)" ) ) );
-                _table->setItem( row, 2, new QTableWidgetItem( QStringLiteral( "+0x%1" ).arg( fs.dataRecordOffset, 3, 16, QLatin1Char( '0' ) ).toUpper( ) ) );
+                _table->setItem( row, 2, new QTableWidgetItem( QStringLiteral( "+%1" ).arg( FormatHex( fs.dataRecordOffset, 3 ) ) ) );
                 _table->setItem( row, 3, new QTableWidgetItem( QStringLiteral( "Loc=%1, F=%2(%3), T=%4(%5)" )
                     .arg( static_cast<unsigned>( fs.location ) )
                     .arg( fs.target.frameMethodOrThread ).arg( fs.target.frameDatum.value_or( 0u ) )
@@ -399,7 +399,7 @@ namespace OmfExplorer {
             _segRelOrFrameCheck->setChecked( fs.isSegmentRelative );
             int const lIdx { _locOrThreadCombo->findData( static_cast<unsigned int>( fs.location ) ) };
             if ( lIdx >= 0 ) { _locOrThreadCombo->setCurrentIndex( lIdx ); }
-            _dataOffsetEdit->setText( QStringLiteral( "0x%1" ).arg( fs.dataRecordOffset, 0, 16 ).toUpper( ) );
+            _dataOffsetEdit->setText( FormatHex( fs.dataRecordOffset ) );
             _frameThreadCheck->setChecked( fs.target.frameUsesThread );
             _frameMethodSpin->setValue( fs.target.frameMethodOrThread );
             _frameDatumEdit->setText( QString::number( fs.target.frameDatum.value_or( 0u ) ) );
@@ -407,7 +407,7 @@ namespace OmfExplorer {
             _targetMethodSpin->setValue( fs.target.targetMethodOrThread );
             _targetDatumEdit->setText( QString::number( fs.target.targetDatum.value_or( 0u ) ) );
             _hasDispCheck->setChecked( fs.target.targetDisplacement.has_value( ) );
-            _dispEdit->setText( QStringLiteral( "0x%1" ).arg( fs.target.targetDisplacement.value_or( 0u ), 0, 16 ).toUpper( ) );
+            _dispEdit->setText( FormatHex( fs.target.targetDisplacement.value_or( 0u ) ) );
         }
         _loading = false;
         _applySubBtn->setEnabled( true );
@@ -681,14 +681,15 @@ namespace OmfExplorer {
         if ( doc == nullptr ) { return; }
 
         _spans = RecordSchema::CollectAttachedFixups( *doc, location, _workspace->GetDisplaySettings( ) );
-        _infoLabel->setText( QStringLiteral( "%1 attached FIXUPP relocation(s) — double-click to jump to FIXUPP record" ).arg( _spans.size( ) ) );
+        _infoLabel->setText( QStringLiteral( "%1 — double-click to jump to FIXUPP record" )
+            .arg( tr( "%n attached FIXUPP relocation(s)", "", static_cast<int>( _spans.size( ) ) ) ) );
 
         _table->setRowCount( static_cast<int>( _spans.size( ) ) );
         for ( std::size_t i { }, limit { _spans.size( ) }; i < limit; ++i ) {
             int const row { static_cast<int>( i ) };
             auto const& sp { _spans[i] };
-            _table->setItem( row, 0, new QTableWidgetItem( QStringLiteral( "+0x%1" ).arg( sp.byteOffset, 4, 16, QLatin1Char( '0' ) ).toUpper( ) ) );
-            _table->setItem( row, 1, new QTableWidgetItem( QStringLiteral( "%1 B" ).arg( sp.byteLength ) ) );
+            _table->setItem( row, 0, new QTableWidgetItem( QStringLiteral( "+%1" ).arg( FormatHex( sp.byteOffset, 4 ) ) ) );
+            _table->setItem( row, 1, new QTableWidgetItem( FormatByteCount( sp.byteLength ) ) );
             _table->setItem( row, 2, new QTableWidgetItem( sp.isSegmentRel ? QStringLiteral( "Seg-Rel" ) : QStringLiteral( "Self-Rel" ) ) );
             _table->setItem( row, 3, new QTableWidgetItem( sp.locationLabel ) );
             _table->setItem( row, 4, new QTableWidgetItem( sp.targetSummary ) );

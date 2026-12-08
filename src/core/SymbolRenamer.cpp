@@ -284,7 +284,7 @@ namespace OmfExplorer {
             return plan;
         }
         if ( encoded->size( ) > 255u ) {
-            plan.validationError = QStringLiteral( "New symbol name exceeds the 255-byte OMF string limit (%1 bytes)." ).arg( encoded->size( ) );
+            plan.validationError = QStringLiteral( "New symbol name exceeds the 255-byte OMF string limit (%1)." ).arg( FormatByteCount( encoded->size( ) ) );
             return plan;
         }
         if ( ( *encoded == oldRawName ) && !caseInsensitive ) {

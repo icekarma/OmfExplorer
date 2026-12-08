@@ -579,9 +579,8 @@ namespace OmfExplorer {
                     _payloadFixupSpans.push_back( HexHighlightSpan {
                         dataStart + f.byteOffset,
                         f.byteLength,
-                        QStringLiteral( "FIXUPP @+0x%1 (%2, %3): %4" )
-                            .arg( f.byteOffset, 4, 16, QLatin1Char( '0' ) ).toUpper( )
-                            .arg( f.locationLabel, f.isSegmentRel ? QStringLiteral( "Seg-Rel" ) : QStringLiteral( "Self-Rel" ), f.targetSummary )
+                        QStringLiteral( "FIXUPP @+%1 (%2, %3): %4" )
+                            .arg( FormatHex( f.byteOffset, 4 ), f.locationLabel, f.isSegmentRel ? QStringLiteral( "Seg-Rel" ) : QStringLiteral( "Self-Rel" ), f.targetSummary )
                     } );
                 }
             }
@@ -626,14 +625,13 @@ namespace OmfExplorer {
         std::string_view const typeName { GetRecordTypeName( _recordType ) };
         QString const chksumStatus {
             isMsLib
-                ? QStringLiteral( "Pad=0x%1" ).arg( record->GetOriginalChecksum( ), 2, 16, QLatin1Char( '0' ) ).toUpper( )
+                ? QStringLiteral( "Pad %1" ).arg( FormatHex8( record->GetOriginalChecksum( ) ) )
                 : ( record->GetOriginalChecksum( ) == 0u
-                    ? QStringLiteral( "Chksum=0x00 (unchecked)" )
+                    ? QStringLiteral( "Checksum 0x00 (unchecked)" )
                     : ( _checksumValid
-                        ? QStringLiteral( "Chksum=0x%1 (OK)" ).arg( record->GetOriginalChecksum( ), 2, 16, QLatin1Char( '0' ) ).toUpper( )
-                        : QStringLiteral( "Chksum=0x%1 (BAD, expected 0x%2)" )
-                            .arg( record->GetOriginalChecksum( ), 2, 16, QLatin1Char( '0' ) ).toUpper( )
-                            .arg( record->ComputeChecksum( ),     2, 16, QLatin1Char( '0' ) ).toUpper( ) ) )
+                        ? QStringLiteral( "Checksum %1 (OK)" ).arg( FormatHex8( record->GetOriginalChecksum( ) ) )
+                        : QStringLiteral( "Checksum %1 (BAD, expected %2)" )
+                            .arg( FormatHex8( record->GetOriginalChecksum( ) ), FormatHex8( record->ComputeChecksum( ) ) ) ) )
         };
         _summaryPrefix = QStringLiteral( "%1 | %2" )
             .arg( QString::fromLatin1( typeName.data( ), static_cast<qsizetype>( typeName.size( ) ) ), chksumStatus );
@@ -697,22 +695,23 @@ namespace OmfExplorer {
         if ( ( _mode == ViewMode::FramedRecord ) && _isRecordMode ) {
             _hexView->SetHighlightSpans( { } );
             _hexView->SetData( _framedBytes, _baseOffset, true, _checksumValid );
-            _statusLabel->setText( QStringLiteral( "%1 | Framed: %2 byte(s)" ).arg( _summaryPrefix ).arg( _framedBytes.size( ) ) );
+            _statusLabel->setText( QStringLiteral( "%1 | Framed: %2" ).arg( _summaryPrefix, FormatByteCount( _framedBytes.size( ) ) ) );
         } else if ( ( _mode == ViewMode::ExpandedIterated ) && _hasExpanded ) {
             _hexView->SetHighlightSpans( { } );
             _hexView->SetData( _expandedBytes, 0u, false, true );
-            _statusLabel->setText( QStringLiteral( "%1 | Expanded: %2 byte(s)%3" )
-                .arg( _summaryPrefix )
-                .arg( _expandedBytes.size( ) )
-                .arg( _expandedTrunc ? QStringLiteral( " (truncated at 1 MiB)" ) : QString { } ) );
+            _statusLabel->setText( QStringLiteral( "%1 | Expanded: %2%3" )
+                .arg( _summaryPrefix, FormatByteCount( _expandedBytes.size( ) ), _expandedTrunc ? QStringLiteral( " (truncated at 1 MiB)" ) : QString { } ) );
         } else {
             std::size_t const payloadBase { _isRecordMode ? ( _baseOffset + 3u ) : _baseOffset };
             _hexView->SetData( _payloadBytes, payloadBase, false, true );
             _hexView->SetHighlightSpans( _payloadFixupSpans );
-            _statusLabel->setText( QStringLiteral( "%1 | %2 byte(s)%3" )
-                .arg( _summaryPrefix )
-                .arg( _payloadBytes.size( ) )
-                .arg( _payloadFixupSpans.empty( ) ? QString { } : QStringLiteral( " | %1 FIXUPP span(s)" ).arg( _payloadFixupSpans.size( ) ) ) );
+            QString const fixupSuffix {
+                _payloadFixupSpans.empty( )
+                    ? QString { }
+                    : QStringLiteral( " | %1" ).arg( tr( "%n FIXUPP span(s)", "", static_cast<int>( _payloadFixupSpans.size( ) ) ) )
+            };
+            _statusLabel->setText( QStringLiteral( "%1 | %2%3" )
+                .arg( _summaryPrefix, FormatByteCount( _payloadBytes.size( ) ), fixupSuffix ) );
         }
         _UpdateEditControls( );
     }
@@ -747,9 +746,8 @@ namespace OmfExplorer {
             QMessageBox box( this );
             box.setIcon( QMessageBox::Warning );
             box.setWindowTitle( QStringLiteral( "OMF Payload Parse Error" ) );
-            box.setText( QStringLiteral( "Edited payload bytes are not valid for opcode 0x%1:\n\n%2" )
-                .arg( static_cast<unsigned>( _recordType ), 2, 16, QLatin1Char( '0' ) ).toUpper( )
-                .arg( QString::fromUtf8( ex.what( ) ) ) );
+            box.setText( QStringLiteral( "Edited payload bytes are not valid for opcode %1:\n\n%2" )
+                .arg( FormatHex8( static_cast<std::uint8_t>( _recordType ) ), QString::fromUtf8( ex.what( ) ) ) );
             QPushButton* const keepBtn    { box.addButton( QStringLiteral( "Continue Editing" ),       QMessageBox::AcceptRole      ) };
             QPushButton* const unknownBtn { box.addButton( QStringLiteral( "Store as Unknown Record" ), QMessageBox::DestructiveRole ) };
             QPushButton* const revertBtn  { box.addButton( QStringLiteral( "Revert Bytes" ),           QMessageBox::RejectRole      ) };

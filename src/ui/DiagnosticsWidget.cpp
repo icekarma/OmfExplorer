@@ -80,7 +80,8 @@ namespace OmfExplorer {
         if ( total == 0 ) {
             _summaryLabel->setText( QStringLiteral( "No issues detected" ) );
         } else {
-            _summaryLabel->setText( QStringLiteral( "%1 error(s), %2 warning(s)" ).arg( errors ).arg( warnings ) );
+            _summaryLabel->setText( QStringLiteral( "%1, %2" )
+                .arg( tr( "%n error(s)", "", errors ), tr( "%n warning(s)", "", warnings ) ) );
         }
     }
 

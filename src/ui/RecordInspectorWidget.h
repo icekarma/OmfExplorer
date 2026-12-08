@@ -50,30 +50,39 @@ namespace OmfExplorer {
 
     private:
 
-        void _AddFieldItems( QTreeWidgetItem* const parentItem, std::vector<DecodedField> const& fields );
-        void _UpdateListButtons( );
-        void _UpdateSpecializedTab( );
-        void _OnItemDoubleClicked( QTreeWidgetItem* const item, int const column );
-        void _OnAddListEntry( );
-        void _OnRemoveListEntry( );
-        void _OnMoveListEntry( int const delta );
+        void             _AddFieldItems( QTreeWidgetItem* const parentItem, std::vector<DecodedField> const& fields );
+        QTreeWidgetItem* _FindListRoot( QString const& listKey ) const;
+        QTreeWidgetItem* _FindFieldItem( QString const& fieldKey, int const itemIndex ) const;
+        void             _RestorePendingSelection( );
+        void             _UpdateListButtons( );
+        void             _UpdateSpecializedTab( );
+        void             _OnItemDoubleClicked( QTreeWidgetItem* const item, int const column );
+        void             _OnAddListEntry( );
+        void             _OnRemoveListEntry( );
+        void             _OnMoveListEntry( int const delta );
 
-        OmfWorkspace*           _workspace       { nullptr };
-        RecordLocation          _location        {         };
+        OmfWorkspace*           _workspace          { nullptr };
+        RecordLocation          _location           {         };
 
-        QLabel*                 _titleLabel      { nullptr };
-        QLabel*                 _subtitleLabel   { nullptr };
-        QTabWidget*             _tabs            { nullptr };
-        QTreeWidget*            _tree            { nullptr };
-        QPushButton*            _addEntryBtn     { nullptr };
-        QPushButton*            _removeEntryBtn  { nullptr };
-        QPushButton*            _moveUpEntryBtn  { nullptr };
-        QPushButton*            _moveDnEntryBtn  { nullptr };
+        QLabel*                 _titleLabel         { nullptr };
+        QLabel*                 _subtitleLabel      { nullptr };
+        QTabWidget*             _tabs               { nullptr };
+        QTreeWidget*            _tree               { nullptr };
+        QPushButton*            _addEntryBtn        { nullptr };
+        QPushButton*            _removeEntryBtn     { nullptr };
+        QPushButton*            _moveUpEntryBtn     { nullptr };
+        QPushButton*            _moveDnEntryBtn     { nullptr };
 
-        SegdefDesignerWidget*   _segdefDesigner  { nullptr };
-        FixuppBuilderWidget*    _fixuppBuilder   { nullptr };
-        ComentEditorWidget*     _comentEditor    { nullptr };
-        DataFixupOverlayWidget* _dataOverlay     { nullptr };
+        SegdefDesignerWidget*   _segdefDesigner     { nullptr };
+        FixuppBuilderWidget*    _fixuppBuilder      { nullptr };
+        ComentEditorWidget*     _comentEditor       { nullptr };
+        DataFixupOverlayWidget* _dataOverlay        { nullptr };
+
+        QString                 _pendingListKey;
+        QString                 _pendingFieldKey;
+        int                     _pendingItemIndex   { -1      };
+        bool                    _pendingSelectLast  { false   };
+        bool                    _restoreTreeFocus   { false   };
 
     };
 

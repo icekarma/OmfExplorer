@@ -265,9 +265,18 @@ void TestOmfExplorerCore::TestRecordSchemaAndIteratedExpansion( ) {
     QVERIFY( dictDec.fields[0].children[0].linkTarget.has_value( ) );
     QCOMPARE( dictDec.fields[0].children[0].linkTarget->moduleIndex, 0 );
 
-    // Verify demangling + code page formatting
+    // Verify demangling, code page, 0x hex formatting, and Qt pluralized byte counts
     QCOMPARE( OmfExplorer::FormatSymbolForDisplay( "?foo@@YAXXZ", settings ), QStringLiteral( "void __cdecl foo(void)" ) );
     QCOMPARE( OmfExplorer::DecodeToQString( "caf\x82", Omf::CodePage { Omf::CodePage::Kind::Cp437, 437u } ), QString::fromUtf8( "caf\xC3\xA9" ) );
+    QCOMPARE( OmfExplorer::FormatHex32( 0xFEDCBA98u ), QStringLiteral( "0xFEDCBA98" ) );
+    QCOMPARE( OmfExplorer::FormatHex16( 0x00ABu ),     QStringLiteral( "0x00AB"     ) );
+    QCOMPARE( OmfExplorer::FormatHex8(  0x0Cu   ),     QStringLiteral( "0x0C"       ) );
+    QCOMPARE( OmfExplorer::FormatByteCount( 0u ),      QStringLiteral( "0 bytes"    ) );
+    QCOMPARE( OmfExplorer::FormatByteCount( 1u ),      QStringLiteral( "1 byte"     ) );
+    QCOMPARE( OmfExplorer::FormatByteCount( 7u ),      QStringLiteral( "7 bytes"    ) );
+    QVERIFY( segDec.subtitle.contains( QStringLiteral( "Checksum 0x" ) ) );
+    QVERIFY( !segDec.subtitle.contains( QStringLiteral( "0X" ) ) );
+    QVERIFY( !segDec.subtitle.contains( QStringLiteral( "Chksum" ) ) );
 }
 
 void TestOmfExplorerCore::TestUndoRedoAndMacros( ) {
@@ -725,7 +734,10 @@ void TestOmfExplorerCore::TestReportExporterDumpAndCatalog( ) {
     QString const dumpText { OmfExplorer::ReportExporter::ExportDocumentDump( *ws.GetDocument( 0 ), 0, dumpOpts ) };
     QVERIFY( dumpText.contains( QStringLiteral( "OMF Dump: provider.obj" ) ) );
     QVERIFY( dumpText.contains( QStringLiteral( "SEGDEF" ) ) );
-    QVERIFY( dumpText.contains( QStringLiteral( "Expanded LIDATA (8 B):" ) ) );
+    QVERIFY( dumpText.contains( QStringLiteral( "Expanded LIDATA (8 bytes):" ) ) );
+    QVERIFY( dumpText.contains( QStringLiteral( "Checksum 0x" ) ) );
+    QVERIFY( !dumpText.contains( QStringLiteral( "0X" ) ) );
+    QVERIFY( !dumpText.contains( QStringLiteral( "Chksum" ) ) );
     QVERIFY( dumpText.contains( QStringLiteral( "90 CC 90 CC" ) ) );
 
     // 2. Export symbol catalog in PlainText, CSV, and Markdown

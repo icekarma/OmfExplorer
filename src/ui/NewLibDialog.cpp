@@ -1,5 +1,7 @@
 #include "ui/NewLibDialog.h"
 
+#include "core/OmfTypes.h"
+
 #include <array>
 
 #include <QCheckBox>
@@ -61,11 +63,11 @@ namespace OmfExplorer {
             _statusLabel->setText( QStringLiteral( "Module name contains characters unsupported by active code page." ) );
             ok = false;
         } else if ( enc->size( ) > 255u ) {
-            _statusLabel->setText( QStringLiteral( "Module name exceeds 255-byte OMF string limit (%1 bytes)." ).arg( enc->size( ) ) );
+            _statusLabel->setText( QStringLiteral( "Module name exceeds 255-byte OMF string limit (%1)." ).arg( FormatByteCount( enc->size( ) ) ) );
             ok = false;
         } else {
             _encodedModuleName = *enc;
-            _statusLabel->setText( QStringLiteral( "Valid THEADR name (%1 byte(s))." ).arg( enc->size( ) ) );
+            _statusLabel->setText( QStringLiteral( "Valid THEADR name (%1)." ).arg( FormatByteCount( enc->size( ) ) ) );
         }
 
         if ( auto* const okBtn { _buttons->button( QDialogButtonBox::Ok ) }; okBtn != nullptr ) {

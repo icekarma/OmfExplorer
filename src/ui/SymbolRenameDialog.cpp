@@ -206,7 +206,7 @@ namespace OmfExplorer {
 
         for ( auto const& [docIdx, fileItem] : fileNodes ) {
             (void) docIdx;
-            fileItem->setText( 1, QStringLiteral( "%1 hit(s)" ).arg( fileItem->childCount( ) ) );
+            fileItem->setText( 1, tr( "%n hit(s)", "", fileItem->childCount( ) ) );
         }
 
         bool const canApply { _plan.IsValid( ) && _plan.HasHits( ) };
@@ -216,9 +216,11 @@ namespace OmfExplorer {
             _statusLabel->setText( QStringLiteral( "No matching symbol occurrences found in the selected scope." ) );
         } else {
             QString msg {
-                QStringLiteral( "Preview: %1 occurrence(s) across %2 file(s)." )
-                    .arg( _plan.hits.size( ) )
-                    .arg( _plan.GetAffectedDocumentCount( ) )
+                QStringLiteral( "Preview: %1 across %2." )
+                    .arg(
+                        tr( "%n occurrence(s)", "", static_cast<int>( _plan.hits.size( ) ) ),
+                        tr( "%n file(s)",       "", _plan.GetAffectedDocumentCount( ) )
+                    )
             };
             if ( !_plan.msLibFilesToRebuild.isEmpty( ) ) {
                 msg.append( QStringLiteral( " MS .LIB hashed dictionary will rebuild automatically for: %1." )

@@ -491,9 +491,17 @@ namespace OmfExplorer {
         } else {
             int const errs  { _diagnosticsWidget != nullptr ? _diagnosticsWidget->GetErrorCount( )   : 0 };
             int const warns { _diagnosticsWidget != nullptr ? _diagnosticsWidget->GetWarningCount( ) : 0 };
-            QString text { QStringLiteral( "%1 file(s) | %2 module(s) | %3 record(s)" ).arg( docCount ).arg( modCount ).arg( recCount ) };
+            QString text {
+                QStringLiteral( "%1 | %2 | %3" )
+                    .arg(
+                        tr( "%n file(s)",   "", docCount ),
+                        tr( "%n module(s)", "", static_cast<int>( modCount ) ),
+                        tr( "%n record(s)", "", static_cast<int>( recCount ) )
+                    )
+            };
             if ( ( errs > 0 ) || ( warns > 0 ) ) {
-                text.append( QStringLiteral( " | %1 err, %2 warn" ).arg( errs ).arg( warns ) );
+                text.append( QStringLiteral( " | %1, %2" )
+                    .arg( tr( "%n error(s)", "", errs ), tr( "%n warning(s)", "", warns ) ) );
             }
             _statusSummary->setText( text );
         }
@@ -897,7 +905,7 @@ namespace OmfExplorer {
         }
 
         int const     count     { static_cast<int>( loadedModules.size( ) ) };
-        QString const macroText { QStringLiteral( "Import %1 Module(s)" ).arg( count ) };
+        QString const macroText { tr( "Import %n Module(s)", "", count ) };
         UndoStack&    stack     { doc->GetUndoStack( ) };
         stack.BeginMacro( macroText );
         for ( int i { }; i < count; ++i ) {
@@ -907,7 +915,7 @@ namespace OmfExplorer {
 
         _workspace->NotifyDocumentChanged( _activeDocIndex );
         _OnNavigateToModule( _activeDocIndex, insertAt );
-        statusBar( )->showMessage( QStringLiteral( "Imported %1 module(s) into %2." ).arg( count ).arg( doc->GetDisplayName( ) ), 4000 );
+        statusBar( )->showMessage( QStringLiteral( "Imported %1 into %2." ).arg( tr( "%n module(s)", "", count ), doc->GetDisplayName( ) ), 4000 );
     }
 
     void MainWindow::_OnReplaceModule( ) {
@@ -1057,9 +1065,8 @@ namespace OmfExplorer {
         QMessageBox::information(
             this,
             QStringLiteral( "Archive Exploded" ),
-            QStringLiteral( "Extracted %1 module(s) from '%2' into:\n%3" )
-                .arg( written.size( ) )
-                .arg( doc->GetDisplayName( ), outputDir )
+            QStringLiteral( "Extracted %1 from '%2' into:\n%3" )
+                .arg( tr( "%n module(s)", "", static_cast<int>( written.size( ) ) ), doc->GetDisplayName( ), outputDir )
         );
     }
 
@@ -1095,10 +1102,13 @@ namespace OmfExplorer {
                 _OnTreeSelectionChanged( );
             }
             statusBar( )->showMessage(
-                QStringLiteral( "Renamed '%1' -> '%2' across %3 record(s) in %4 file(s)." )
-                    .arg( plan.oldDisplayName, plan.newDisplayName )
-                    .arg( modified )
-                    .arg( plan.GetAffectedDocumentCount( ) ),
+                QStringLiteral( "Renamed '%1' -> '%2' across %3 in %4." )
+                    .arg(
+                        plan.oldDisplayName,
+                        plan.newDisplayName,
+                        tr( "%n record(s)", "", modified ),
+                        tr( "%n file(s)",   "", plan.GetAffectedDocumentCount( ) )
+                    ),
                 5000
             );
         }
@@ -1410,7 +1420,10 @@ namespace OmfExplorer {
         } else {
             _OnTreeSelectionChanged( );
         }
-        statusBar( )->showMessage( QStringLiteral( "Repaired %1 bad checksum(s) in %2." ).arg( repairedCount ).arg( doc->GetDisplayName( ) ), 4000 );
+        statusBar( )->showMessage(
+            QStringLiteral( "Repaired %1 in %2." ).arg( tr( "%n bad checksum(s)", "", repairedCount ), doc->GetDisplayName( ) ),
+            4000
+        );
     }
 
     void MainWindow::_OnTreeSelectionChanged( ) {

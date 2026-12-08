@@ -6,9 +6,15 @@
 #include <array>
 #include <utility>
 
+#include <QCoreApplication>
+
 namespace OmfExplorer {
 
     namespace {
+
+        QString TrPlural( char const* const sourceText, std::size_t const count ) {
+            return QCoreApplication::translate( "OmfExplorer", sourceText, nullptr, static_cast<int>( count ) );
+        }
 
         QString FormatRecordSummary( Omf::OmfRecord const& rec, Omf::OmfModule const* const module, DisplaySettings const& settings ) {
             if ( auto const* hdr { rec.As<Omf::OmfHeaderRecord>( ) }; hdr ) {
@@ -18,7 +24,7 @@ namespace OmfExplorer {
                 return DecodeToQString( rhdr->GetModuleName( ), settings.codePage );
             }
             if ( auto const* lnames { rec.As<Omf::OmfLnamesRecord>( ) }; lnames ) {
-                return QStringLiteral( "%1 name(s)" ).arg( lnames->GetNames( ).size( ) );
+                return TrPlural( "%n name(s)", lnames->GetNames( ).size( ) );
             }
             if ( auto const* segdef { rec.As<Omf::OmfSegdefRecord>( ) }; segdef ) {
                 QString segName;
@@ -28,8 +34,8 @@ namespace OmfExplorer {
                     }
                 }
                 return segName.isEmpty( )
-                    ? QStringLiteral( "Len=0x%1" ).arg( segdef->GetSegmentLength( ), 0, 16 ).toUpper( )
-                    : QStringLiteral( "%1 (0x%2)" ).arg( segName ).arg( segdef->GetSegmentLength( ), 0, 16 ).toUpper( );
+                    ? QStringLiteral( "Len %1" ).arg( FormatHex( segdef->GetSegmentLength( ) ) )
+                    : QStringLiteral( "%1 (%2)" ).arg( segName, FormatHex( segdef->GetSegmentLength( ) ) );
             }
             if ( auto const* grpdef { rec.As<Omf::OmfGrpdefRecord>( ) }; grpdef ) {
                 if ( module != nullptr ) {
@@ -37,38 +43,37 @@ namespace OmfExplorer {
                         return DecodeToQString( *resolved, settings.codePage );
                     }
                 }
-                return QStringLiteral( "%1 component(s)" ).arg( grpdef->GetComponents( ).size( ) );
+                return TrPlural( "%n component(s)", grpdef->GetComponents( ).size( ) );
             }
             if ( auto const* pubdef { rec.As<Omf::OmfPubdefRecord>( ) }; pubdef ) {
                 auto const& syms { pubdef->GetSymbols( ) };
                 if ( syms.size( ) == 1u ) {
                     return FormatSymbolForDisplay( syms[0].name, settings );
                 }
-                return QStringLiteral( "%1 symbol(s)" ).arg( syms.size( ) );
+                return TrPlural( "%n symbol(s)", syms.size( ) );
             }
             if ( auto const* extdef { rec.As<Omf::OmfExtdefRecord>( ) }; extdef ) {
                 auto const& syms { extdef->GetSymbols( ) };
                 if ( syms.size( ) == 1u ) {
                     return FormatSymbolForDisplay( syms[0].name, settings );
                 }
-                return QStringLiteral( "%1 extern(s)" ).arg( syms.size( ) );
+                return TrPlural( "%n external(s)", syms.size( ) );
             }
             if ( auto const* comdef { rec.As<Omf::OmfComdefRecord>( ) }; comdef ) {
-                return QStringLiteral( "%1 communal(s)" ).arg( comdef->GetSymbols( ).size( ) );
+                return TrPlural( "%n communal(s)", comdef->GetSymbols( ).size( ) );
             }
             if ( auto const* cext { rec.As<Omf::OmfCextdefRecord>( ) }; cext ) {
-                return QStringLiteral( "%1 COMDAT ext(s)" ).arg( cext->GetExternals( ).size( ) );
+                return TrPlural( "%n COMDAT external(s)", cext->GetExternals( ).size( ) );
             }
             if ( auto const* ledata { rec.As<Omf::OmfLedataRecord>( ) }; ledata ) {
-                return QStringLiteral( "Seg#%1 +0x%2 (%3 B)" )
+                return QStringLiteral( "Seg#%1 +%2 (%3)" )
                     .arg( ledata->GetSegmentIndex( ).value )
-                    .arg( ledata->GetDataOffset( ), 0, 16 ).toUpper( )
-                    .arg( ledata->GetData( ).size( ) );
+                    .arg( FormatHex( ledata->GetDataOffset( ) ), FormatByteCount( ledata->GetData( ).size( ) ) );
             }
             if ( auto const* lidata { rec.As<Omf::OmfLidataRecord>( ) }; lidata ) {
-                return QStringLiteral( "Seg#%1 +0x%2" )
+                return QStringLiteral( "Seg#%1 +%2" )
                     .arg( lidata->GetSegmentIndex( ).value )
-                    .arg( lidata->GetDataOffset( ), 0, 16 ).toUpper( );
+                    .arg( FormatHex( lidata->GetDataOffset( ) ) );
             }
             if ( auto const* comdat { rec.As<Omf::OmfComdatRecord>( ) }; comdat ) {
                 if ( module != nullptr ) {
@@ -79,19 +84,17 @@ namespace OmfExplorer {
                 return QStringLiteral( "Name#%1" ).arg( comdat->GetPublicNameIndex( ).value );
             }
             if ( auto const* fixupp { rec.As<Omf::OmfFixuppRecord>( ) }; fixupp ) {
-                return QStringLiteral( "%1 subrecord(s)" ).arg( fixupp->GetSubrecords( ).size( ) );
+                return TrPlural( "%n subrecord(s)", fixupp->GetSubrecords( ).size( ) );
             }
             if ( auto const* coment { rec.As<Omf::OmfComentRecord>( ) }; coment ) {
-                return QStringLiteral( "Class 0x%1 (%2 B)" )
-                    .arg( coment->GetCommentClass( ), 2, 16, QLatin1Char( '0' ) ).toUpper( )
-                    .arg( coment->GetCommentData( ).size( ) );
+                return QStringLiteral( "Class %1 (%2)" )
+                    .arg( FormatHex8( coment->GetCommentClass( ) ), FormatByteCount( coment->GetCommentData( ).size( ) ) );
             }
             if ( auto const* msHdr { rec.As<Omf::OmfMsLibHeaderRecord>( ) }; msHdr ) {
-                return QStringLiteral( "Page=%1, Dict=%2 blk" )
-                    .arg( msHdr->GetPageSize( ) )
-                    .arg( msHdr->GetDictionaryBlockCount( ) );
+                return QStringLiteral( "Page %1, Dict %2" )
+                    .arg( FormatByteCount( msHdr->GetPageSize( ) ), TrPlural( "%n block(s)", msHdr->GetDictionaryBlockCount( ) ) );
             }
-            return QStringLiteral( "0x%1" ).arg( static_cast<unsigned>( rec.GetRecordType( ) ), 2, 16, QLatin1Char( '0' ) ).toUpper( );
+            return FormatHex8( static_cast<std::uint8_t>( rec.GetRecordType( ) ) );
         }
 
         QString FormatRecordStatus( Omf::OmfRecord const& rec ) {
@@ -102,7 +105,7 @@ namespace OmfExplorer {
             Omf::RecordType const type    { rec.GetRecordType( ) };
             bool const            isMsLib { ( type == Omf::RecordType::MsLibHeader ) || ( type == Omf::RecordType::MsLibEnd ) };
             if ( !isMsLib && !rec.HasValidChecksum( ) ) {
-                parts.append( QStringLiteral( "Bad Chksum" ) );
+                parts.append( QStringLiteral( "Bad Checksum" ) );
             }
             return parts.join( QStringLiteral( ", " ) );
         }
@@ -163,12 +166,13 @@ namespace OmfExplorer {
                 docNode->documentIndex = d;
                 docNode->isDirty       = doc->IsDirty( );
                 docNode->label         = doc->IsDirty( ) ? ( doc->GetDisplayName( ) + QStringLiteral( " *" ) ) : doc->GetDisplayName( );
+                QString const modCountStr { TrPlural( "%n module(s)", omfFile.GetModules( ).size( ) ) };
                 docNode->info          = omfFile.IsMsLibrary( )
-                    ? QStringLiteral( "MS .LIB (%1 mod)" ).arg( omfFile.GetModules( ).size( ) )
+                    ? QStringLiteral( "MS .LIB (%1)" ).arg( modCountStr )
                     : ( omfFile.IsIntelLibrary( )
-                        ? QStringLiteral( "Intel .LIB (%1 mod)" ).arg( omfFile.GetModules( ).size( ) )
-                        : QStringLiteral( ".OBJ (%1 mod)" ).arg( omfFile.GetModules( ).size( ) ) );
-                docNode->offsetOrSize  = QStringLiteral( "%1 rec" ).arg( omfFile.GetRecords( ).size( ) );
+                        ? QStringLiteral( "Intel .LIB (%1)" ).arg( modCountStr )
+                        : QStringLiteral( ".OBJ (%1)" ).arg( modCountStr ) );
+                docNode->offsetOrSize  = TrPlural( "%n record(s)", omfFile.GetRecords( ).size( ) );
 
                 bool docHasBadChecksum { false };
                 TreeNode* const docPtr { _AddChild( _root.get( ), std::move( docNode ) ) };
@@ -193,8 +197,8 @@ namespace OmfExplorer {
                         .arg( QString::fromLatin1( typeName.data( ), static_cast<qsizetype>( typeName.size( ) ) ) );
                     node->info           = FormatRecordSummary( rec, mod, settings );
                     node->offsetOrSize   = settings.showHexOffsets
-                        ? QStringLiteral( "0x%1 (%2 B)" ).arg( fileOffset, 6, 16, QLatin1Char( '0' ) ).toUpper( ).arg( rec.GetRawPayload( ).size( ) + 4u )
-                        : QStringLiteral( "%1 (%2 B)" ).arg( fileOffset ).arg( rec.GetRawPayload( ).size( ) + 4u );
+                        ? QStringLiteral( "%1 (%2)" ).arg( FormatHex( fileOffset, 6 ), FormatByteCount( rec.GetRawPayload( ).size( ) + 4u ) )
+                        : QStringLiteral( "%1 (%2)" ).arg( fileOffset ).arg( FormatByteCount( rec.GetRawPayload( ).size( ) + 4u ) );
                     node->status         = FormatRecordStatus( rec );
                     node->isDirty        = rec.IsDirty( );
 
@@ -225,9 +229,9 @@ namespace OmfExplorer {
                     modNode->documentIndex = d;
                     modNode->moduleIndex   = static_cast<int>( m );
                     modNode->label         = ResolveModuleDisplayName( module, m, settings.codePage );
-                    modNode->info          = QStringLiteral( "%1 rec" ).arg( module.GetRecords( ).size( ) );
+                    modNode->info          = TrPlural( "%n record(s)", module.GetRecords( ).size( ) );
                     modNode->offsetOrSize  = settings.showHexOffsets
-                        ? QStringLiteral( "0x%1" ).arg( runningOffset, 6, 16, QLatin1Char( '0' ) ).toUpper( )
+                        ? FormatHex( runningOffset, 6 )
                         : QString::number( runningOffset );
                     modNode->isDirty       = module.IsDirty( );
 
@@ -269,7 +273,7 @@ namespace OmfExplorer {
                             catNode->moduleIndex   = static_cast<int>( m );
                             catNode->category      = cat;
                             catNode->label         = GetRecordCategoryName( cat );
-                            catNode->info          = QStringLiteral( "%1 rec" ).arg( buckets[c].size( ) );
+                            catNode->info          = TrPlural( "%n record(s)", buckets[c].size( ) );
 
                             bool catBad   { false };
                             bool catDirty { false };
@@ -286,7 +290,7 @@ namespace OmfExplorer {
 
                     modPtr->hasBadChecksum = modHasBadChecksum;
                     if ( modHasBadChecksum ) {
-                        modPtr->status = QStringLiteral( "Bad Chksum" );
+                        modPtr->status = QStringLiteral( "Bad Checksum" );
                     } else if ( modPtr->isDirty ) {
                         modPtr->status = QStringLiteral( "Modified" );
                     }
@@ -312,16 +316,16 @@ namespace OmfExplorer {
                     dictNode->kind          = WorkspaceNodeKind::MsLibDictionary;
                     dictNode->documentIndex = d;
                     dictNode->label         = QStringLiteral( "MS-DOS .LIB Hashed Dictionary" );
-                    dictNode->info          = QStringLiteral( "%1 block(s)" ).arg( dictBytes.size( ) / 512u );
+                    dictNode->info          = TrPlural( "%n block(s)", dictBytes.size( ) / 512u );
                     dictNode->offsetOrSize  = settings.showHexOffsets
-                        ? QStringLiteral( "0x%1 (%2 B)" ).arg( runningOffset, 6, 16, QLatin1Char( '0' ) ).toUpper( ).arg( dictBytes.size( ) )
-                        : QStringLiteral( "%1 (%2 B)" ).arg( runningOffset ).arg( dictBytes.size( ) );
+                        ? QStringLiteral( "%1 (%2)" ).arg( FormatHex( runningOffset, 6 ), FormatByteCount( dictBytes.size( ) ) )
+                        : QStringLiteral( "%1 (%2)" ).arg( runningOffset ).arg( FormatByteCount( dictBytes.size( ) ) );
                     _AddChild( docPtr, std::move( dictNode ) );
                 }
 
                 docPtr->hasBadChecksum = docHasBadChecksum;
                 if ( docHasBadChecksum ) {
-                    docPtr->status = QStringLiteral( "Bad Chksum" );
+                    docPtr->status = QStringLiteral( "Bad Checksum" );
                 } else if ( docPtr->isDirty ) {
                     docPtr->status = QStringLiteral( "Modified" );
                 }

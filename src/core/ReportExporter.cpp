@@ -9,6 +9,7 @@
 #include <span>
 #include <vector>
 
+#include <QCoreApplication>
 #include <QFile>
 #include <QStringList>
 
@@ -94,15 +95,14 @@ namespace OmfExplorer {
 
             QString line { QStringLiteral( "  [%1] " ).arg( loc.recordIndex, 4 ) };
             if ( options.includeFileOffsets ) {
-                line.append( QStringLiteral( "0x%1  " ).arg( decoded.fileOffset, 6, 16, QLatin1Char( '0' ) ).toUpper( ) );
+                line.append( FormatHex( decoded.fileOffset, 6 ) );
+                line.append( QStringLiteral( "  " ) );
             }
             line.append( decoded.title );
-            line.append( QStringLiteral( "  | Payload %1 B | Total %2 B | Chksum 0x%3" )
-                .arg( decoded.payloadSize )
-                .arg( decoded.totalSize )
-                .arg( decoded.originalChecksum, 2, 16, QLatin1Char( '0' ) ).toUpper( ) );
+            line.append( QStringLiteral( "  | Payload %1 | Total %2 | Checksum %3" )
+                .arg( FormatByteCount( decoded.payloadSize ), FormatByteCount( decoded.totalSize ), FormatHex8( decoded.originalChecksum ) ) );
             if ( !decoded.isMsLibRecord && !decoded.checksumValid ) {
-                line.append( QStringLiteral( " (BAD, expected 0x%1)" ).arg( decoded.computedChecksum, 2, 16, QLatin1Char( '0' ) ).toUpper( ) );
+                line.append( QStringLiteral( " (BAD, expected %1)" ).arg( FormatHex8( decoded.computedChecksum ) ) );
             }
             line.append( QLatin1Char( '\n' ) );
             out.append( line );
@@ -112,22 +112,20 @@ namespace OmfExplorer {
             }
 
             if ( options.includeRawHex && !rec->GetRawPayload( ).empty( ) ) {
-                out.append( QStringLiteral( "      Raw Payload (%1 B):\n" ).arg( rec->GetRawPayload( ).size( ) ) );
+                out.append( QStringLiteral( "      Raw Payload (%1):\n" ).arg( FormatByteCount( rec->GetRawPayload( ).size( ) ) ) );
                 out.append( FormatHexDump( rec->GetRawPayload( ), options.displaySettings.codePage, QStringLiteral( "        " ) ) );
             }
 
             if ( options.expandIterated ) {
                 if ( auto const* lid { rec->As<Omf::OmfLidataRecord>( ) }; lid ) {
                     auto const exp { ExpandIteratedBlocks( lid->GetBlocks( ) ) };
-                    out.append( QStringLiteral( "      Expanded LIDATA (%1 B%2):\n" )
-                        .arg( exp.bytes.size( ) )
-                        .arg( exp.truncated ? QStringLiteral( ", truncated" ) : QString { } ) );
+                    out.append( QStringLiteral( "      Expanded LIDATA (%1%2):\n" )
+                        .arg( FormatByteCount( exp.bytes.size( ) ), exp.truncated ? QStringLiteral( ", truncated" ) : QString { } ) );
                     out.append( FormatHexDump( exp.bytes, options.displaySettings.codePage, QStringLiteral( "        " ) ) );
                 } else if ( auto const* pid { rec->As<Omf::OmfPidataRecord>( ) }; pid ) {
                     auto const exp { ExpandIteratedBlocks( pid->GetBlocks( ) ) };
-                    out.append( QStringLiteral( "      Expanded PIDATA (%1 B%2):\n" )
-                        .arg( exp.bytes.size( ) )
-                        .arg( exp.truncated ? QStringLiteral( ", truncated" ) : QString { } ) );
+                    out.append( QStringLiteral( "      Expanded PIDATA (%1%2):\n" )
+                        .arg( FormatByteCount( exp.bytes.size( ) ), exp.truncated ? QStringLiteral( ", truncated" ) : QString { } ) );
                     out.append( FormatHexDump( exp.bytes, options.displaySettings.codePage, QStringLiteral( "        " ) ) );
                 }
             }
@@ -198,9 +196,8 @@ namespace OmfExplorer {
             .arg( file.GetModules( ).size( ) )
             .arg( file.GetRecords( ).size( ) ) );
         if ( auto const* hdr { file.GetMsLibHeader( ) }; hdr != nullptr ) {
-            out.append( QStringLiteral( "MS .LIB : PageSize=%1 | DictOffset=0x%2 | DictBlocks=%3 | CaseSensitive=%4\n" )
-                .arg( hdr->GetPageSize( ) )
-                .arg( hdr->GetDictionaryFileOffset( ), 0, 16 ).toUpper( )
+            out.append( QStringLiteral( "MS .LIB : PageSize %1 | DictOffset %2 | DictBlocks %3 | CaseSensitive %4\n" )
+                .arg( FormatByteCount( hdr->GetPageSize( ) ), FormatHex( hdr->GetDictionaryFileOffset( ) ) )
                 .arg( hdr->GetDictionaryBlockCount( ) )
                 .arg( hdr->IsCaseSensitive( ) ? QStringLiteral( "Yes" ) : QStringLiteral( "No" ) ) );
         }
@@ -220,10 +217,9 @@ namespace OmfExplorer {
         auto const& modules { file.GetModules( ) };
         for ( std::size_t m { }, modLimit { modules.size( ) }; m < modLimit; ++m ) {
             QString const modName { ResolveModuleDisplayName( modules[m], m, options.displaySettings.codePage ) };
-            out.append( QStringLiteral( "=== Module #%1: %2 (%3 record(s)) ===\n" )
+            out.append( QStringLiteral( "=== Module #%1: %2 (%3) ===\n" )
                 .arg( m )
-                .arg( modName )
-                .arg( modules[m].GetRecords( ).size( ) ) );
+                .arg( modName, QCoreApplication::translate( "OmfExplorer", "%n record(s)", nullptr, static_cast<int>( modules[m].GetRecords( ).size( ) ) ) ) );
 
             auto const recs { modules[m].GetRecords( ) };
             for ( std::size_t r { }, recLimit { recs.size( ) }; r < recLimit; ++r ) {
@@ -333,8 +329,8 @@ namespace OmfExplorer {
         }
 
         // PlainText aligned table
-        out.append( QStringLiteral( "OMF Workspace Symbol Catalog (%1 file(s), %2 defined, %3 unresolved)\n" )
-            .arg( workspace.GetDocumentCount( ) )
+        out.append( QStringLiteral( "OMF Workspace Symbol Catalog (%1, %2 defined, %3 unresolved)\n" )
+            .arg( QCoreApplication::translate( "OmfExplorer", "%n file(s)", nullptr, workspace.GetDocumentCount( ) ) )
             .arg( defined.size( ) )
             .arg( unresolved.size( ) ) );
         out.append( QStringLiteral( "===============================================================================\n\n" ) );

@@ -5,6 +5,8 @@
 #include <variant>
 #include <vector>
 
+#include <QCoreApplication>
+
 namespace OmfExplorer {
 
     namespace {
@@ -384,13 +386,21 @@ namespace OmfExplorer {
                 }
             }
 
-            plan.summary = QStringLiteral( "%1 reference(s) across %2 record(s) in %3 index space will be updated%4." )
-                .arg( plan.updatedRefCount )
-                .arg( plan.affectedRecordCount )
-                .arg( IndexRenumberer::GetIndexSpaceName( space ) )
-                .arg( ( plan.danglingRefCount > 0 )
-                    ? QStringLiteral( " (%1 reference(s) point to deleted index and will be cleared to #0)" ).arg( plan.danglingRefCount )
-                    : QString { } );
+            QString const refsText { QCoreApplication::translate( "OmfExplorer", "%n reference(s)", nullptr, plan.updatedRefCount ) };
+            QString const recsText { QCoreApplication::translate( "OmfExplorer", "%n record(s)",    nullptr, plan.affectedRecordCount ) };
+            QString const dangText {
+                ( plan.danglingRefCount > 0 )
+                    ? QStringLiteral( " (%1)" ).arg(
+                        QCoreApplication::translate(
+                            "OmfExplorer",
+                            "%n reference(s) point to a deleted index and will be cleared to #0",
+                            nullptr,
+                            plan.danglingRefCount
+                        ) )
+                    : QString { }
+            };
+            plan.summary = QStringLiteral( "%1 across %2 in %3 index space will be updated%4." )
+                .arg( refsText, recsText, IndexRenumberer::GetIndexSpaceName( space ), dangText );
             return plan;
         }
 

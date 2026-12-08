@@ -122,13 +122,11 @@ namespace OmfExplorer {
             }
 
             QString const opcodeStr { tmpl.supports32Bit
-                ? QStringLiteral( "0x%1 / 0x%2" )
-                    .arg( static_cast<unsigned>( tmpl.opcode16 ), 2, 16, QLatin1Char( '0' ) )
-                    .arg( static_cast<unsigned>( tmpl.opcode32 ), 2, 16, QLatin1Char( '0' ) )
-                    .toUpper( )
-                : QStringLiteral( "0x%1" )
-                    .arg( static_cast<unsigned>( tmpl.opcode16 ), 2, 16, QLatin1Char( '0' ) )
-                    .toUpper( ) };
+                ? QStringLiteral( "%1 / %2" ).arg(
+                    FormatHex8( static_cast<std::uint8_t>( tmpl.opcode16 ) ),
+                    FormatHex8( static_cast<std::uint8_t>( tmpl.opcode32 ) )
+                )
+                : FormatHex8( static_cast<std::uint8_t>( tmpl.opcode16 ) ) };
             QString const catName { GetRecordCategoryName( tmpl.category ) };
 
             if ( !filter.isEmpty( ) ) {

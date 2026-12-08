@@ -120,9 +120,11 @@ namespace OmfExplorer {
 
         _tabs->setTabText( 0, QStringLiteral( "Defined (%1)" ).arg( def.size( ) ) );
         _tabs->setTabText( 1, QStringLiteral( "Unresolved (%1)" ).arg( unref.size( ) ) );
-        _summaryLabel->setText( QStringLiteral( "%1 defined symbol(s), %2 unresolved external(s) — double-click to jump" )
-            .arg( def.size( ) )
-            .arg( unref.size( ) ) );
+        _summaryLabel->setText( QStringLiteral( "%1, %2 — double-click to jump" )
+            .arg(
+                tr( "%n defined symbol(s)",     "", static_cast<int>( def.size( )   ) ),
+                tr( "%n unresolved external(s)", "", static_cast<int>( unref.size( ) ) )
+            ) );
 
         _definedView->resizeColumnsToContents( );
         _unresolvedView->resizeColumnsToContents( );

@@ -11,20 +11,26 @@
 #include <utility>
 #include <variant>
 
+#include <QCoreApplication>
+
 namespace OmfExplorer {
 
     namespace {
 
+        QString TrPlural( char const* const sourceText, std::size_t const count ) {
+            return QCoreApplication::translate( "OmfExplorer", sourceText, nullptr, static_cast<int>( count ) );
+        }
+
         QString Hex8( std::uint8_t const v ) {
-            return QStringLiteral( "0x%1" ).arg( v, 2, 16, QLatin1Char( '0' ) ).toUpper( );
+            return FormatHex8( v );
         }
 
         QString Hex16( std::uint16_t const v ) {
-            return QStringLiteral( "0x%1" ).arg( v, 4, 16, QLatin1Char( '0' ) ).toUpper( );
+            return FormatHex16( v );
         }
 
         QString Hex32( std::uint32_t const v ) {
-            return QStringLiteral( "0x%1" ).arg( v, 8, 16, QLatin1Char( '0' ) ).toUpper( );
+            return FormatHex32( v );
         }
 
         QString BoolStr( bool const v ) {
@@ -36,9 +42,9 @@ namespace OmfExplorer {
                 { 0u, QStringLiteral( "Absolute (0)" ) },
                 { 1u, QStringLiteral( "Byte (1)" ) },
                 { 2u, QStringLiteral( "Word (2)" ) },
-                { 3u, QStringLiteral( "Paragraph / 16B (3)" ) },
-                { 4u, QStringLiteral( "Page / 256B (4)" ) },
-                { 5u, QStringLiteral( "Dword / 4B (5)" ) },
+                { 3u, QStringLiteral( "Paragraph / 16 bytes (3)" ) },
+                { 4u, QStringLiteral( "Page / 256 bytes (4)" ) },
+                { 5u, QStringLiteral( "Dword / 4 bytes (5)" ) },
                 { 6u, QStringLiteral( "LTL Paragraph (6)" ) }
             };
             return kOpts;
@@ -417,7 +423,7 @@ namespace OmfExplorer {
             f.edit = MakeListItemSpec( QStringLiteral( "blocks" ), index );
             if ( std::holds_alternative<std::vector<std::byte>>( block.content ) ) {
                 auto const& raw { std::get<std::vector<std::byte>>( block.content ) };
-                f.value  = QStringLiteral( "Repeat %1 x %2 byte(s)" ).arg( block.repeatCount ).arg( raw.size( ) );
+                f.value  = QStringLiteral( "Repeat %1 x %2" ).arg( block.repeatCount ).arg( FormatByteCount( raw.size( ) ) );
                 QString preview;
                 std::size_t const shown { std::min<std::size_t>( raw.size( ), 16u ) };
                 for ( std::size_t i { }; i < shown; ++i ) {
@@ -428,7 +434,7 @@ namespace OmfExplorer {
                 f.detail = preview;
             } else {
                 auto const& nested { std::get<std::vector<Omf::OmfLidataRecord::IteratedDataBlock>>( block.content ) };
-                f.value = QStringLiteral( "Repeat %1 x %2 nested block(s)" ).arg( block.repeatCount ).arg( nested.size( ) );
+                f.value = QStringLiteral( "Repeat %1 x %2" ).arg( block.repeatCount ).arg( TrPlural( "%n nested block(s)", nested.size( ) ) );
                 for ( std::size_t i { }, limit { nested.size( ) }; i < limit; ++i ) {
                     f.children.push_back( DecodeIteratedBlockField( nested[i], static_cast<int>( i ) ) );
                 }
@@ -523,10 +529,10 @@ namespace OmfExplorer {
         out.isDirty          = rec->IsDirty( );
         out.title            = QStringLiteral( "%1 (%2)%3" )
             .arg( typeStr, Hex8( out.opcode ), rec->Is32Bit( ) ? QStringLiteral( " [32-bit]" ) : QString { } );
-        out.subtitle         = QStringLiteral( "Offset %1 | Payload %2 B | Total %3 B | Chksum %4%5" )
+        out.subtitle         = QStringLiteral( "Offset %1 | Payload %2 | Total %3 | Checksum %4%5" )
             .arg( Hex32( static_cast<std::uint32_t>( out.fileOffset ) ) )
-            .arg( out.payloadSize )
-            .arg( out.totalSize )
+            .arg( FormatByteCount( out.payloadSize ) )
+            .arg( FormatByteCount( out.totalSize ) )
             .arg( Hex8( out.originalChecksum ) )
             .arg( out.isMsLibRecord
                 ? QStringLiteral( " (pad)" )
@@ -542,14 +548,14 @@ namespace OmfExplorer {
         if ( auto const* r { rec->As<Omf::OmfHeaderRecord>( ) }; r ) {
             QString const modName { DecodeToQString( r->GetModuleName( ), settings.codePage ) };
             out.fields.push_back( DecodedField { QStringLiteral( "Library Header (LHEADR)" ), BoolStr( r->IsLibraryHeader( ) ), { }, std::nullopt, { }, MakeBoolEdit( QStringLiteral( "isLibraryHeader" ), r->IsLibraryHeader( ) ) } );
-            out.fields.push_back( DecodedField { QStringLiteral( "Module Name" ), modName, QStringLiteral( "%1 byte(s)" ).arg( r->GetModuleName( ).size( ) ), std::nullopt, { }, MakeStringEdit( QStringLiteral( "moduleName" ), modName ) } );
+            out.fields.push_back( DecodedField { QStringLiteral( "Module Name" ), modName, FormatByteCount( r->GetModuleName( ).size( ) ), std::nullopt, { }, MakeStringEdit( QStringLiteral( "moduleName" ), modName ) } );
             return out;
         }
         if ( auto const* r { rec->As<Omf::OmfComentRecord>( ) }; r ) {
             out.fields.push_back( DecodedField { QStringLiteral( "No Purge (NP)" ), BoolStr( r->IsNoPurge( ) ), { }, std::nullopt, { }, MakeBoolEdit( QStringLiteral( "noPurge" ), r->IsNoPurge( ) ) } );
             out.fields.push_back( DecodedField { QStringLiteral( "No List (NL)" ),  BoolStr( r->IsNoList( ) ),  { }, std::nullopt, { }, MakeBoolEdit( QStringLiteral( "noList" ),  r->IsNoList( )  ) } );
             out.fields.push_back( DecodedField { QStringLiteral( "Comment Class" ), QStringLiteral( "%1 — %2" ).arg( Hex8( r->GetCommentClass( ) ), CommentClassName( r->GetCommentClass( ) ) ), { }, std::nullopt, { }, MakeUIntEdit( FieldEditKind::UInt8, QStringLiteral( "commentClass" ), r->GetCommentClass( ) ) } );
-            out.fields.push_back( DecodedField { QStringLiteral( "Comment Data" ),  PrintablePreview( r->GetCommentData( ), settings.codePage ), QStringLiteral( "%1 byte(s)" ).arg( r->GetCommentData( ).size( ) ), std::nullopt, { }, { } } );
+            out.fields.push_back( DecodedField { QStringLiteral( "Comment Data" ),  PrintablePreview( r->GetCommentData( ), settings.codePage ), FormatByteCount( r->GetCommentData( ).size( ) ), std::nullopt, { }, { } } );
             return out;
         }
         if ( auto const* r { rec->As<Omf::OmfModendRecord>( ) }; r ) {
@@ -576,7 +582,7 @@ namespace OmfExplorer {
                     }
                 }
             }
-            DecodedField listField { QStringLiteral( "Logical Names" ), QStringLiteral( "%1 name(s)" ).arg( r->GetNames( ).size( ) ), { }, std::nullopt, { }, MakeListRootSpec( QStringLiteral( "names" ) ) };
+            DecodedField listField { QStringLiteral( "Logical Names" ), TrPlural( "%n name(s)", r->GetNames( ).size( ) ), { }, std::nullopt, { }, MakeListRootSpec( QStringLiteral( "names" ) ) };
             auto const& names { r->GetNames( ) };
             for ( std::size_t i { }, limit { names.size( ) }; i < limit; ++i ) {
                 QString const dec { DecodeToQString( names[i], settings.codePage ) };
@@ -586,7 +592,7 @@ namespace OmfExplorer {
                 listField.children.push_back( DecodedField {
                     QStringLiteral( "#%1" ).arg( baseIdx + i ),
                     dec,
-                    QStringLiteral( "%1 B" ).arg( names[i].size( ) ),
+                    FormatByteCount( names[i].size( ) ),
                     std::nullopt,
                     { },
                     std::move( edit )
@@ -607,7 +613,7 @@ namespace OmfExplorer {
                 out.fields.push_back( DecodedField { QStringLiteral( "Absolute Frame" ),  Hex16( frame ), { }, std::nullopt, { }, MakeUIntEdit( FieldEditKind::UInt16, QStringLiteral( "absFrame" ),  frame ) } );
                 out.fields.push_back( DecodedField { QStringLiteral( "Absolute Offset" ), Hex8( off ),    { }, std::nullopt, { }, MakeUIntEdit( FieldEditKind::UInt8,  QStringLiteral( "absOffset" ), off   ) } );
             }
-            out.fields.push_back( DecodedField { QStringLiteral( "Segment Length" ), QStringLiteral( "%1 (%2 bytes)" ).arg( Hex32( r->GetSegmentLength( ) ) ).arg( r->GetSegmentLength( ) ), { }, std::nullopt, { }, MakeUIntEdit( FieldEditKind::UInt32, QStringLiteral( "segmentLength" ), r->GetSegmentLength( ) ) } );
+            out.fields.push_back( DecodedField { QStringLiteral( "Segment Length" ), QStringLiteral( "%1 (%2)" ).arg( Hex32( r->GetSegmentLength( ) ), FormatByteCount( r->GetSegmentLength( ) ) ), { }, std::nullopt, { }, MakeUIntEdit( FieldEditKind::UInt32, QStringLiteral( "segmentLength" ), r->GetSegmentLength( ) ) } );
             out.fields.push_back( MakeNameRefField( QStringLiteral( "Segment Name" ), document, d, m, r->GetSegmentNameIndex( ), settings, QStringLiteral( "segmentNameIndex" ) ) );
             out.fields.push_back( MakeNameRefField( QStringLiteral( "Class Name" ),   document, d, m, r->GetClassNameIndex( ),   settings, QStringLiteral( "classNameIndex" )   ) );
             out.fields.push_back( MakeNameRefField( QStringLiteral( "Overlay Name" ), document, d, m, r->GetOverlayNameIndex( ), settings, QStringLiteral( "overlayNameIndex" ) ) );
@@ -615,7 +621,7 @@ namespace OmfExplorer {
         }
         if ( auto const* r { rec->As<Omf::OmfGrpdefRecord>( ) }; r ) {
             out.fields.push_back( MakeNameRefField( QStringLiteral( "Group Name" ), document, d, m, r->GetGroupNameIndex( ), settings, QStringLiteral( "groupNameIndex" ) ) );
-            DecodedField comps { QStringLiteral( "Components" ), QStringLiteral( "%1 item(s)" ).arg( r->GetComponents( ).size( ) ), { }, std::nullopt, { }, MakeListRootSpec( QStringLiteral( "components" ) ) };
+            DecodedField comps { QStringLiteral( "Components" ), TrPlural( "%n item(s)", r->GetComponents( ).size( ) ), { }, std::nullopt, { }, MakeListRootSpec( QStringLiteral( "components" ) ) };
             auto const& items { r->GetComponents( ) };
             for ( std::size_t i { }, limit { items.size( ) }; i < limit; ++i ) {
                 DecodedField item {
@@ -639,7 +645,7 @@ namespace OmfExplorer {
                 std::uint16_t const frame { r->GetBaseFrame( ).value_or( 0u ) };
                 out.fields.push_back( DecodedField { QStringLiteral( "Base Frame" ), Hex16( frame ), { }, std::nullopt, { }, MakeUIntEdit( FieldEditKind::UInt16, QStringLiteral( "baseFrame" ), frame ) } );
             }
-            DecodedField listField { QStringLiteral( "Symbols" ), QStringLiteral( "%1 symbol(s)" ).arg( r->GetSymbols( ).size( ) ), { }, std::nullopt, { }, MakeListRootSpec( QStringLiteral( "symbols" ) ) };
+            DecodedField listField { QStringLiteral( "Symbols" ), TrPlural( "%n symbol(s)", r->GetSymbols( ).size( ) ), { }, std::nullopt, { }, MakeListRootSpec( QStringLiteral( "symbols" ) ) };
             for ( std::size_t i { }, limit { r->GetSymbols( ).size( ) }; i < limit; ++i ) {
                 auto const&   sym  { r->GetSymbols( )[i] };
                 QString const disp { FormatSymbolForDisplay( sym.name, settings ) };
@@ -662,7 +668,7 @@ namespace OmfExplorer {
         }
         if ( auto const* r { rec->As<Omf::OmfExtdefRecord>( ) }; r ) {
             out.fields.push_back( DecodedField { QStringLiteral( "Local (LEXTDEF)" ), BoolStr( r->IsLocal( ) ), { }, std::nullopt, { }, MakeBoolEdit( QStringLiteral( "isLocal" ), r->IsLocal( ) ) } );
-            DecodedField listField { QStringLiteral( "Externals" ), QStringLiteral( "%1 symbol(s)" ).arg( r->GetSymbols( ).size( ) ), { }, std::nullopt, { }, MakeListRootSpec( QStringLiteral( "symbols" ) ) };
+            DecodedField listField { QStringLiteral( "Externals" ), TrPlural( "%n symbol(s)", r->GetSymbols( ).size( ) ), { }, std::nullopt, { }, MakeListRootSpec( QStringLiteral( "symbols" ) ) };
             for ( std::size_t i { }, limit { r->GetSymbols( ).size( ) }; i < limit; ++i ) {
                 auto const&   sym  { r->GetSymbols( )[i] };
                 QString const disp { FormatSymbolForDisplay( sym.name, settings ) };
@@ -683,7 +689,7 @@ namespace OmfExplorer {
             return out;
         }
         if ( auto const* r { rec->As<Omf::OmfCextdefRecord>( ) }; r ) {
-            DecodedField listField { QStringLiteral( "COMDAT Externals" ), QStringLiteral( "%1 symbol(s)" ).arg( r->GetExternals( ).size( ) ), { }, std::nullopt, { }, MakeListRootSpec( QStringLiteral( "externals" ) ) };
+            DecodedField listField { QStringLiteral( "COMDAT Externals" ), TrPlural( "%n symbol(s)", r->GetExternals( ).size( ) ), { }, std::nullopt, { }, MakeListRootSpec( QStringLiteral( "externals" ) ) };
             for ( std::size_t i { }, limit { r->GetExternals( ).size( ) }; i < limit; ++i ) {
                 auto const& ext { r->GetExternals( )[i] };
                 DecodedField item { MakeNameRefField( QStringLiteral( "[%1] Logical Name" ).arg( i ), document, d, m, ext.logicalNameIndex, settings, QStringLiteral( "extNameIndex" ), static_cast<int>( i ) ) };
@@ -698,14 +704,14 @@ namespace OmfExplorer {
         }
         if ( auto const* r { rec->As<Omf::OmfComdefRecord>( ) }; r ) {
             out.fields.push_back( DecodedField { QStringLiteral( "Local (LCOMDEF)" ), BoolStr( r->IsLocal( ) ), { }, std::nullopt, { }, MakeBoolEdit( QStringLiteral( "isLocal" ), r->IsLocal( ) ) } );
-            DecodedField listField { QStringLiteral( "Communal Symbols" ), QStringLiteral( "%1 symbol(s)" ).arg( r->GetSymbols( ).size( ) ), { }, std::nullopt, { }, MakeListRootSpec( QStringLiteral( "symbols" ) ) };
+            DecodedField listField { QStringLiteral( "Communal Symbols" ), TrPlural( "%n symbol(s)", r->GetSymbols( ).size( ) ), { }, std::nullopt, { }, MakeListRootSpec( QStringLiteral( "symbols" ) ) };
             for ( std::size_t i { }, limit { r->GetSymbols( ).size( ) }; i < limit; ++i ) {
                 auto const&   sym { r->GetSymbols( )[i] };
                 QString const raw { DecodeToQString( sym.name, settings.codePage ) };
                 QString const kind {
-                    ( sym.dataSegmentType == 0x61u ) ? QStringLiteral( "FAR (%1 x %2 B)" ).arg( sym.elementCount ).arg( sym.elementSize )
-                    : ( ( sym.dataSegmentType == 0x62u ) ? QStringLiteral( "NEAR (%1 B)" ).arg( sym.elementCount )
-                        : QStringLiteral( "Type %1 (%2 B)" ).arg( Hex8( sym.dataSegmentType ) ).arg( sym.elementCount ) )
+                    ( sym.dataSegmentType == 0x61u ) ? QStringLiteral( "FAR (%1 x %2)" ).arg( sym.elementCount ).arg( FormatByteCount( sym.elementSize ) )
+                    : ( ( sym.dataSegmentType == 0x62u ) ? QStringLiteral( "NEAR (%1)" ).arg( FormatByteCount( sym.elementCount ) )
+                        : QStringLiteral( "Type %1 (%2)" ).arg( Hex8( sym.dataSegmentType ), FormatByteCount( sym.elementCount ) ) )
                 };
                 DecodedField symNode {
                     QStringLiteral( "[%1] %2" ).arg( i ).arg( FormatSymbolForDisplay( sym.name, settings ) ),
@@ -729,14 +735,14 @@ namespace OmfExplorer {
             out.fields.push_back( DecodedField { QStringLiteral( "32-Bit Record" ), BoolStr( r->Is32Bit( ) ), { }, std::nullopt, { }, MakeBoolEdit( QStringLiteral( "is32Bit" ), r->Is32Bit( ) ) } );
             out.fields.push_back( MakeSegmentRefField( QStringLiteral( "Segment" ), document, d, m, r->GetSegmentIndex( ), settings, QStringLiteral( "segmentIndex" ) ) );
             out.fields.push_back( DecodedField { QStringLiteral( "Enumerated Data Offset" ), Hex32( r->GetDataOffset( ) ), QString::number( r->GetDataOffset( ) ), std::nullopt, { }, MakeUIntEdit( FieldEditKind::UInt32, QStringLiteral( "dataOffset" ), r->GetDataOffset( ) ) } );
-            out.fields.push_back( DecodedField { QStringLiteral( "Data Length" ), QStringLiteral( "%1 byte(s)" ).arg( r->GetData( ).size( ) ), QStringLiteral( "Edit bytes in Hex View dock" ), std::nullopt, { }, { } } );
+            out.fields.push_back( DecodedField { QStringLiteral( "Data Length" ), FormatByteCount( r->GetData( ).size( ) ), QStringLiteral( "Edit bytes in Hex Editor dock" ), std::nullopt, { }, { } } );
             return out;
         }
         if ( auto const* r { rec->As<Omf::OmfLidataRecord>( ) }; r ) {
             out.fields.push_back( DecodedField { QStringLiteral( "32-Bit Record" ), BoolStr( r->Is32Bit( ) ), { }, std::nullopt, { }, MakeBoolEdit( QStringLiteral( "is32Bit" ), r->Is32Bit( ) ) } );
             out.fields.push_back( MakeSegmentRefField( QStringLiteral( "Segment" ), document, d, m, r->GetSegmentIndex( ), settings, QStringLiteral( "segmentIndex" ) ) );
             out.fields.push_back( DecodedField { QStringLiteral( "Iterated Data Offset" ), Hex32( r->GetDataOffset( ) ), QString::number( r->GetDataOffset( ) ), std::nullopt, { }, MakeUIntEdit( FieldEditKind::UInt32, QStringLiteral( "dataOffset" ), r->GetDataOffset( ) ) } );
-            DecodedField blocksField { QStringLiteral( "Iterated Data Blocks" ), QStringLiteral( "%1 root block(s)" ).arg( r->GetBlocks( ).size( ) ), { }, std::nullopt, { }, MakeListRootSpec( QStringLiteral( "blocks" ) ) };
+            DecodedField blocksField { QStringLiteral( "Iterated Data Blocks" ), TrPlural( "%n root block(s)", r->GetBlocks( ).size( ) ), { }, std::nullopt, { }, MakeListRootSpec( QStringLiteral( "blocks" ) ) };
             for ( std::size_t i { }, limit { r->GetBlocks( ).size( ) }; i < limit; ++i ) {
                 blocksField.children.push_back( DecodeIteratedBlockField( r->GetBlocks( )[i], static_cast<int>( i ) ) );
             }
@@ -745,7 +751,7 @@ namespace OmfExplorer {
         }
         if ( auto const* r { rec->As<Omf::OmfFixuppRecord>( ) }; r ) {
             out.fields.push_back( DecodedField { QStringLiteral( "32-Bit Record" ), BoolStr( r->Is32Bit( ) ), { }, std::nullopt, { }, MakeBoolEdit( QStringLiteral( "is32Bit" ), r->Is32Bit( ) ) } );
-            DecodedField listField { QStringLiteral( "Subrecords" ), QStringLiteral( "%1 item(s)" ).arg( r->GetSubrecords( ).size( ) ), { }, std::nullopt, { }, MakeListRootSpec( QStringLiteral( "subrecords" ) ) };
+            DecodedField listField { QStringLiteral( "Subrecords" ), TrPlural( "%n item(s)", r->GetSubrecords( ).size( ) ), { }, std::nullopt, { }, MakeListRootSpec( QStringLiteral( "subrecords" ) ) };
             auto const& subs { r->GetSubrecords( ) };
             for ( std::size_t i { }, limit { subs.size( ) }; i < limit; ++i ) {
                 if ( std::holds_alternative<Omf::OmfFixuppRecord::ThreadSubrecord>( subs[i] ) ) {
@@ -766,7 +772,7 @@ namespace OmfExplorer {
                 } else {
                     auto const& fs { std::get<Omf::OmfFixuppRecord::FixupSubrecord>( subs[i] ) };
                     DecodedField ff { DecodeFixupTargetSpec(
-                        QStringLiteral( "[%1] FIXUP @+0x%2" ).arg( i ).arg( fs.dataRecordOffset, 3, 16, QLatin1Char( '0' ) ).toUpper( ),
+                        QStringLiteral( "[%1] FIXUP @+%2" ).arg( i ).arg( FormatHex( fs.dataRecordOffset, 3 ) ),
                         fs.target, document, d, m, settings
                     ) };
                     ff.edit   = MakeListItemSpec( QStringLiteral( "subrecords" ), static_cast<int>( i ) );
@@ -800,10 +806,10 @@ namespace OmfExplorer {
             out.fields.push_back( MakeGroupRefField(   QStringLiteral( "Base Group" ),   document, d, m, r->GetPublicBaseGroup( ),   settings, QStringLiteral( "baseGroup" )   ) );
             out.fields.push_back( MakeSegmentRefField( QStringLiteral( "Base Segment" ), document, d, m, r->GetPublicBaseSegment( ), settings, QStringLiteral( "baseSegment" ) ) );
             if ( std::holds_alternative<std::vector<std::byte>>( r->GetDataPayload( ) ) ) {
-                out.fields.push_back( DecodedField { QStringLiteral( "Raw Data" ), QStringLiteral( "%1 byte(s)" ).arg( std::get<std::vector<std::byte>>( r->GetDataPayload( ) ).size( ) ), QStringLiteral( "Edit bytes in Hex View dock" ), std::nullopt, { }, { } } );
+                out.fields.push_back( DecodedField { QStringLiteral( "Raw Data" ), FormatByteCount( std::get<std::vector<std::byte>>( r->GetDataPayload( ) ).size( ) ), QStringLiteral( "Edit bytes in Hex Editor dock" ), std::nullopt, { }, { } } );
             } else {
                 auto const& blocks { std::get<std::vector<Omf::OmfLidataRecord::IteratedDataBlock>>( r->GetDataPayload( ) ) };
-                DecodedField bf { QStringLiteral( "Iterated Blocks" ), QStringLiteral( "%1 block(s)" ).arg( blocks.size( ) ), { }, std::nullopt, { }, { } };
+                DecodedField bf { QStringLiteral( "Iterated Blocks" ), TrPlural( "%n block(s)", blocks.size( ) ), { }, std::nullopt, { }, { } };
                 for ( std::size_t i { }, limit { blocks.size( ) }; i < limit; ++i ) {
                     bf.children.push_back( DecodeIteratedBlockField( blocks[i], static_cast<int>( i ) ) );
                 }
@@ -812,7 +818,7 @@ namespace OmfExplorer {
             return out;
         }
         if ( auto const* r { rec->As<Omf::OmfAliasRecord>( ) }; r ) {
-            DecodedField listField { QStringLiteral( "Aliases" ), QStringLiteral( "%1 entry(ies)" ).arg( r->GetAliases( ).size( ) ), { }, std::nullopt, { }, MakeListRootSpec( QStringLiteral( "aliases" ) ) };
+            DecodedField listField { QStringLiteral( "Aliases" ), TrPlural( "%n alias mapping(s)", r->GetAliases( ).size( ) ), { }, std::nullopt, { }, MakeListRootSpec( QStringLiteral( "aliases" ) ) };
             for ( std::size_t i { }, limit { r->GetAliases( ).size( ) }; i < limit; ++i ) {
                 auto const& ae { r->GetAliases( )[i] };
                 QString const aRaw { DecodeToQString( ae.aliasName,      settings.codePage ) };
@@ -836,7 +842,7 @@ namespace OmfExplorer {
             out.fields.push_back( DecodedField { QStringLiteral( "32-Bit Record" ), BoolStr( r->Is32Bit( ) ), { }, std::nullopt, { }, MakeBoolEdit( QStringLiteral( "is32Bit" ), r->Is32Bit( ) ) } );
             out.fields.push_back( MakeGroupRefField(   QStringLiteral( "Base Group" ),   document, d, m, r->GetBaseGroup( ),   settings, QStringLiteral( "baseGroup" )   ) );
             out.fields.push_back( MakeSegmentRefField( QStringLiteral( "Base Segment" ), document, d, m, r->GetBaseSegment( ), settings, QStringLiteral( "baseSegment" ) ) );
-            DecodedField entries { QStringLiteral( "Line Numbers" ), QStringLiteral( "%1 entry(ies)" ).arg( r->GetEntries( ).size( ) ), { }, std::nullopt, { }, MakeListRootSpec( QStringLiteral( "entries" ) ) };
+            DecodedField entries { QStringLiteral( "Line Numbers" ), TrPlural( "%n line(s)", r->GetEntries( ).size( ) ), { }, std::nullopt, { }, MakeListRootSpec( QStringLiteral( "entries" ) ) };
             for ( std::size_t i { }, limit { r->GetEntries( ).size( ) }; i < limit; ++i ) {
                 auto const& e { r->GetEntries( )[i] };
                 DecodedField node { QStringLiteral( "[%1] Line %2" ).arg( i ).arg( e.lineNumber ), Hex32( e.offset ), { }, std::nullopt, { }, MakeListItemSpec( QStringLiteral( "entries" ), static_cast<int>( i ) ) };
@@ -851,7 +857,7 @@ namespace OmfExplorer {
             out.fields.push_back( DecodedField { QStringLiteral( "32-Bit Record" ), BoolStr( r->Is32Bit( ) ), { }, std::nullopt, { }, MakeBoolEdit( QStringLiteral( "is32Bit" ), r->Is32Bit( ) ) } );
             out.fields.push_back( DecodedField { QStringLiteral( "Flags" ), QStringLiteral( "%1 (Continuation=%2)" ).arg( Hex8( r->GetFlags( ) ), BoolStr( r->IsContinuation( ) ) ), { }, std::nullopt, { }, MakeUIntEdit( FieldEditKind::UInt8, QStringLiteral( "flags" ), r->GetFlags( ) ) } );
             out.fields.push_back( MakeNameRefField( QStringLiteral( "COMDAT Symbol" ), document, d, m, r->GetSymbolNameIndex( ), settings, QStringLiteral( "symbolNameIndex" ) ) );
-            DecodedField entries { QStringLiteral( "Line Numbers" ), QStringLiteral( "%1 entry(ies)" ).arg( r->GetEntries( ).size( ) ), { }, std::nullopt, { }, MakeListRootSpec( QStringLiteral( "entries" ) ) };
+            DecodedField entries { QStringLiteral( "Line Numbers" ), TrPlural( "%n line(s)", r->GetEntries( ).size( ) ), { }, std::nullopt, { }, MakeListRootSpec( QStringLiteral( "entries" ) ) };
             for ( std::size_t i { }, limit { r->GetEntries( ).size( ) }; i < limit; ++i ) {
                 auto const& e { r->GetEntries( )[i] };
                 DecodedField node { QStringLiteral( "[%1] Line %2" ).arg( i ).arg( e.lineNumber ), Hex32( e.offset ), { }, std::nullopt, { }, MakeListItemSpec( QStringLiteral( "entries" ), static_cast<int>( i ) ) };
@@ -866,7 +872,7 @@ namespace OmfExplorer {
             out.fields.push_back( DecodedField { QStringLiteral( "32-Bit Record" ), BoolStr( r->Is32Bit( ) ), { }, std::nullopt, { }, MakeBoolEdit( QStringLiteral( "is32Bit" ), r->Is32Bit( ) ) } );
             out.fields.push_back( MakeGroupRefField(   QStringLiteral( "Base Group" ),   document, d, m, r->GetBaseGroup( ),   settings, QStringLiteral( "baseGroup" )   ) );
             out.fields.push_back( MakeSegmentRefField( QStringLiteral( "Base Segment" ), document, d, m, r->GetBaseSegment( ), settings, QStringLiteral( "baseSegment" ) ) );
-            DecodedField listField { QStringLiteral( "Local Symbols" ), QStringLiteral( "%1 symbol(s)" ).arg( r->GetSymbols( ).size( ) ), { }, std::nullopt, { }, MakeListRootSpec( QStringLiteral( "symbols" ) ) };
+            DecodedField listField { QStringLiteral( "Local Symbols" ), TrPlural( "%n symbol(s)", r->GetSymbols( ).size( ) ), { }, std::nullopt, { }, MakeListRootSpec( QStringLiteral( "symbols" ) ) };
             for ( std::size_t i { }, limit { r->GetSymbols( ).size( ) }; i < limit; ++i ) {
                 auto const&   sym { r->GetSymbols( )[i] };
                 QString const raw { DecodeToQString( sym.name, settings.codePage ) };
@@ -882,14 +888,14 @@ namespace OmfExplorer {
         if ( auto const* r { rec->As<Omf::OmfTypdefRecord>( ) }; r ) {
             QString const tName { DecodeToQString( r->GetTypeName( ), settings.codePage ) };
             out.fields.push_back( DecodedField { QStringLiteral( "Type Name" ), tName, { }, std::nullopt, { }, MakeStringEdit( QStringLiteral( "typeName" ), tName ) } );
-            out.fields.push_back( DecodedField { QStringLiteral( "Descriptor Bytes" ), QStringLiteral( "%1 byte(s)" ).arg( r->GetRawTypeDescriptor( ).size( ) ), { }, std::nullopt, { }, { } } );
+            out.fields.push_back( DecodedField { QStringLiteral( "Descriptor Bytes" ), FormatByteCount( r->GetRawTypeDescriptor( ).size( ) ), { }, std::nullopt, { }, { } } );
             return out;
         }
         if ( auto const* r { rec->As<Omf::OmfBakpatRecord>( ) }; r ) {
             out.fields.push_back( DecodedField { QStringLiteral( "32-Bit Record" ), BoolStr( r->Is32Bit( ) ), { }, std::nullopt, { }, MakeBoolEdit( QStringLiteral( "is32Bit" ), r->Is32Bit( ) ) } );
             out.fields.push_back( MakeSegmentRefField( QStringLiteral( "Segment" ), document, d, m, r->GetSegmentIndex( ), settings, QStringLiteral( "segmentIndex" ) ) );
             out.fields.push_back( DecodedField { QStringLiteral( "Location Type" ), FixupLocationName( r->GetLocationType( ) ), { }, std::nullopt, { }, MakeEnumEdit( QStringLiteral( "locationType" ), static_cast<std::uint32_t>( r->GetLocationType( ) ), FixupLocationOptions( ) ) } );
-            DecodedField listField { QStringLiteral( "Backpatches" ), QStringLiteral( "%1 entry(ies)" ).arg( r->GetEntries( ).size( ) ), { }, std::nullopt, { }, MakeListRootSpec( QStringLiteral( "entries" ) ) };
+            DecodedField listField { QStringLiteral( "Backpatches" ), TrPlural( "%n item(s)", r->GetEntries( ).size( ) ), { }, std::nullopt, { }, MakeListRootSpec( QStringLiteral( "entries" ) ) };
             for ( std::size_t i { }, limit { r->GetEntries( ).size( ) }; i < limit; ++i ) {
                 auto const& bp { r->GetEntries( )[i] };
                 DecodedField node { QStringLiteral( "[%1] Offset %2" ).arg( i ).arg( Hex32( bp.offset ) ), QStringLiteral( "Value %1" ).arg( Hex32( bp.value ) ), { }, std::nullopt, { }, MakeListItemSpec( QStringLiteral( "entries" ), static_cast<int>( i ) ) };
@@ -904,7 +910,7 @@ namespace OmfExplorer {
             out.fields.push_back( DecodedField { QStringLiteral( "32-Bit Record" ), BoolStr( r->Is32Bit( ) ), { }, std::nullopt, { }, MakeBoolEdit( QStringLiteral( "is32Bit" ), r->Is32Bit( ) ) } );
             out.fields.push_back( DecodedField { QStringLiteral( "Location Type" ), FixupLocationName( r->GetLocationType( ) ), { }, std::nullopt, { }, MakeEnumEdit( QStringLiteral( "locationType" ), static_cast<std::uint32_t>( r->GetLocationType( ) ), FixupLocationOptions( ) ) } );
             out.fields.push_back( MakeNameRefField( QStringLiteral( "COMDAT Symbol" ), document, d, m, r->GetPublicNameIndex( ), settings, QStringLiteral( "publicNameIndex" ) ) );
-            DecodedField listField { QStringLiteral( "Named Backpatches" ), QStringLiteral( "%1 entry(ies)" ).arg( r->GetEntries( ).size( ) ), { }, std::nullopt, { }, MakeListRootSpec( QStringLiteral( "entries" ) ) };
+            DecodedField listField { QStringLiteral( "Named Backpatches" ), TrPlural( "%n item(s)", r->GetEntries( ).size( ) ), { }, std::nullopt, { }, MakeListRootSpec( QStringLiteral( "entries" ) ) };
             for ( std::size_t i { }, limit { r->GetEntries( ).size( ) }; i < limit; ++i ) {
                 auto const& bp { r->GetEntries( )[i] };
                 DecodedField node { QStringLiteral( "[%1] Offset %2" ).arg( i ).arg( Hex32( bp.offset ) ), QStringLiteral( "Value %1" ).arg( Hex32( bp.value ) ), { }, std::nullopt, { }, MakeListItemSpec( QStringLiteral( "entries" ), static_cast<int>( i ) ) };
@@ -922,18 +928,18 @@ namespace OmfExplorer {
         }
         if ( auto const* r { rec->As<Omf::OmfVendextRecord>( ) }; r ) {
             out.fields.push_back( DecodedField { QStringLiteral( "Vendor Subtype" ), Hex16( r->GetSubtype( ) ), { }, std::nullopt, { }, MakeUIntEdit( FieldEditKind::UInt16, QStringLiteral( "subtype" ), r->GetSubtype( ) ) } );
-            out.fields.push_back( DecodedField { QStringLiteral( "Extension Data" ), QStringLiteral( "%1 byte(s)" ).arg( r->GetExtensionData( ).size( ) ), PrintablePreview( r->GetExtensionData( ), settings.codePage ), std::nullopt, { }, { } } );
+            out.fields.push_back( DecodedField { QStringLiteral( "Extension Data" ), FormatByteCount( r->GetExtensionData( ).size( ) ), PrintablePreview( r->GetExtensionData( ), settings.codePage ), std::nullopt, { }, { } } );
             return out;
         }
         if ( auto const* r { rec->As<Omf::OmfRheadrRecord>( ) }; r ) {
             QString const mn { DecodeToQString( r->GetModuleName( ), settings.codePage ) };
             out.fields.push_back( DecodedField { QStringLiteral( "Module Name" ), mn, { }, std::nullopt, { }, MakeStringEdit( QStringLiteral( "moduleName" ), mn ) } );
             out.fields.push_back( DecodedField { QStringLiteral( "Module Type" ), Hex8( r->GetModuleType( ) ), { }, std::nullopt, { }, MakeUIntEdit( FieldEditKind::UInt8, QStringLiteral( "moduleType" ), r->GetModuleType( ) ) } );
-            out.fields.push_back( DecodedField { QStringLiteral( "Trailing Attributes" ), QStringLiteral( "%1 byte(s)" ).arg( r->GetTrailingAttributes( ).size( ) ), { }, std::nullopt, { }, { } } );
+            out.fields.push_back( DecodedField { QStringLiteral( "Trailing Attributes" ), FormatByteCount( r->GetTrailingAttributes( ).size( ) ), { }, std::nullopt, { }, { } } );
             return out;
         }
         if ( auto const* r { rec->As<Omf::OmfRegintRecord>( ) }; r ) {
-            DecodedField listField { QStringLiteral( "Register Initializers" ), QStringLiteral( "%1 entry(ies)" ).arg( r->GetEntries( ).size( ) ), { }, std::nullopt, { }, MakeListRootSpec( QStringLiteral( "entries" ) ) };
+            DecodedField listField { QStringLiteral( "Register Initializers" ), TrPlural( "%n initializer(s)", r->GetEntries( ).size( ) ), { }, std::nullopt, { }, MakeListRootSpec( QStringLiteral( "entries" ) ) };
             for ( std::size_t i { }, limit { r->GetEntries( ).size( ) }; i < limit; ++i ) {
                 auto const& e { r->GetEntries( )[i] };
                 QString regName { QString::number( static_cast<unsigned>( e.registerId ) ) };
@@ -956,12 +962,12 @@ namespace OmfExplorer {
         }
         if ( auto const* r { rec->As<Omf::OmfRedataRecord>( ) }; r ) {
             out.fields.push_back( DecodeFixupTargetSpec( QStringLiteral( "Base Location" ), r->GetBaseSpec( ), document, d, m, settings ) );
-            out.fields.push_back( DecodedField { QStringLiteral( "Data Length" ), QStringLiteral( "%1 byte(s)" ).arg( r->GetData( ).size( ) ), { }, std::nullopt, { }, { } } );
+            out.fields.push_back( DecodedField { QStringLiteral( "Data Length" ), FormatByteCount( r->GetData( ).size( ) ), { }, std::nullopt, { }, { } } );
             return out;
         }
         if ( auto const* r { rec->As<Omf::OmfRidataRecord>( ) }; r ) {
             out.fields.push_back( DecodeFixupTargetSpec( QStringLiteral( "Base Location" ), r->GetBaseSpec( ), document, d, m, settings ) );
-            DecodedField bf { QStringLiteral( "Iterated Blocks" ), QStringLiteral( "%1 block(s)" ).arg( r->GetBlocks( ).size( ) ), { }, std::nullopt, { }, MakeListRootSpec( QStringLiteral( "blocks" ) ) };
+            DecodedField bf { QStringLiteral( "Iterated Blocks" ), TrPlural( "%n block(s)", r->GetBlocks( ).size( ) ), { }, std::nullopt, { }, MakeListRootSpec( QStringLiteral( "blocks" ) ) };
             for ( std::size_t i { }, limit { r->GetBlocks( ).size( ) }; i < limit; ++i ) {
                 bf.children.push_back( DecodeIteratedBlockField( r->GetBlocks( )[i], static_cast<int>( i ) ) );
             }
@@ -1004,7 +1010,7 @@ namespace OmfExplorer {
         if ( auto const* r { rec->As<Omf::OmfDebsymRecord>( ) }; r ) {
             out.fields.push_back( DecodedField { QStringLiteral( "Frame Method" ), Hex8( r->GetFrameMethod( ) ), { }, std::nullopt, { }, MakeUIntEdit( FieldEditKind::UInt8, QStringLiteral( "frameMethod" ), r->GetFrameMethod( ) ) } );
             out.fields.push_back( DecodeFixupTargetSpec( QStringLiteral( "Base Spec" ), r->GetBaseSpec( ), document, d, m, settings ) );
-            DecodedField listField { QStringLiteral( "Debug Symbols" ), QStringLiteral( "%1 symbol(s)" ).arg( r->GetSymbols( ).size( ) ), { }, std::nullopt, { }, MakeListRootSpec( QStringLiteral( "symbols" ) ) };
+            DecodedField listField { QStringLiteral( "Debug Symbols" ), TrPlural( "%n symbol(s)", r->GetSymbols( ).size( ) ), { }, std::nullopt, { }, MakeListRootSpec( QStringLiteral( "symbols" ) ) };
             for ( std::size_t i { }, limit { r->GetSymbols( ).size( ) }; i < limit; ++i ) {
                 auto const&   sym { r->GetSymbols( )[i] };
                 QString const raw { DecodeToQString( sym.name, settings.codePage ) };
@@ -1019,13 +1025,13 @@ namespace OmfExplorer {
         if ( auto const* r { rec->As<Omf::OmfPedataRecord>( ) }; r ) {
             out.fields.push_back( DecodedField { QStringLiteral( "Frame Number" ), Hex16( r->GetFrameNumber( ) ), { }, std::nullopt, { }, MakeUIntEdit( FieldEditKind::UInt16, QStringLiteral( "frameNumber" ), r->GetFrameNumber( ) ) } );
             out.fields.push_back( DecodedField { QStringLiteral( "Offset" ),       Hex8( r->GetOffset( ) ),       { }, std::nullopt, { }, MakeUIntEdit( FieldEditKind::UInt8,  QStringLiteral( "offset" ),      r->GetOffset( )      ) } );
-            out.fields.push_back( DecodedField { QStringLiteral( "Data Length" ),  QStringLiteral( "%1 byte(s)" ).arg( r->GetData( ).size( ) ), { }, std::nullopt, { }, { } } );
+            out.fields.push_back( DecodedField { QStringLiteral( "Data Length" ),  FormatByteCount( r->GetData( ).size( ) ), { }, std::nullopt, { }, { } } );
             return out;
         }
         if ( auto const* r { rec->As<Omf::OmfPidataRecord>( ) }; r ) {
             out.fields.push_back( DecodedField { QStringLiteral( "Frame Number" ), Hex16( r->GetFrameNumber( ) ), { }, std::nullopt, { }, MakeUIntEdit( FieldEditKind::UInt16, QStringLiteral( "frameNumber" ), r->GetFrameNumber( ) ) } );
             out.fields.push_back( DecodedField { QStringLiteral( "Offset" ),       Hex8( r->GetOffset( ) ),       { }, std::nullopt, { }, MakeUIntEdit( FieldEditKind::UInt8,  QStringLiteral( "offset" ),      r->GetOffset( )      ) } );
-            DecodedField bf { QStringLiteral( "Iterated Blocks" ), QStringLiteral( "%1 block(s)" ).arg( r->GetBlocks( ).size( ) ), { }, std::nullopt, { }, MakeListRootSpec( QStringLiteral( "blocks" ) ) };
+            DecodedField bf { QStringLiteral( "Iterated Blocks" ), TrPlural( "%n block(s)", r->GetBlocks( ).size( ) ), { }, std::nullopt, { }, MakeListRootSpec( QStringLiteral( "blocks" ) ) };
             for ( std::size_t i { }, limit { r->GetBlocks( ).size( ) }; i < limit; ++i ) {
                 bf.children.push_back( DecodeIteratedBlockField( r->GetBlocks( )[i], static_cast<int>( i ) ) );
             }
@@ -1040,7 +1046,7 @@ namespace OmfExplorer {
             return out;
         }
         if ( auto const* r { rec->As<Omf::OmfLibnamRecord>( ) }; r ) {
-            DecodedField listField { QStringLiteral( "Module Names" ), QStringLiteral( "%1 module(s)" ).arg( r->GetModuleNames( ).size( ) ), { }, std::nullopt, { }, MakeListRootSpec( QStringLiteral( "moduleNames" ) ) };
+            DecodedField listField { QStringLiteral( "Module Names" ), TrPlural( "%n module(s)", r->GetModuleNames( ).size( ) ), { }, std::nullopt, { }, MakeListRootSpec( QStringLiteral( "moduleNames" ) ) };
             for ( std::size_t i { }, limit { r->GetModuleNames( ).size( ) }; i < limit; ++i ) {
                 QString const dec { DecodeToQString( r->GetModuleNames( )[i], settings.codePage ) };
                 FieldEditSpec edit { MakeStringEdit( QStringLiteral( "modName" ), dec, static_cast<int>( i ) ) };
@@ -1052,7 +1058,7 @@ namespace OmfExplorer {
             return out;
         }
         if ( auto const* r { rec->As<Omf::OmfLiblocRecord>( ) }; r ) {
-            DecodedField listField { QStringLiteral( "Module Locations" ), QStringLiteral( "%1 entry(ies)" ).arg( r->GetLocations( ).size( ) ), { }, std::nullopt, { }, MakeListRootSpec( QStringLiteral( "locations" ) ) };
+            DecodedField listField { QStringLiteral( "Module Locations" ), TrPlural( "%n location(s)", r->GetLocations( ).size( ) ), { }, std::nullopt, { }, MakeListRootSpec( QStringLiteral( "locations" ) ) };
             for ( std::size_t i { }, limit { r->GetLocations( ).size( ) }; i < limit; ++i ) {
                 auto const& loc { r->GetLocations( )[i] };
                 DecodedField node { QStringLiteral( "[%1]" ).arg( i ), QStringLiteral( "Block %1 + %2" ).arg( loc.blockNumber ).arg( loc.byteOffset ), { }, std::nullopt, { }, MakeListItemSpec( QStringLiteral( "locations" ), static_cast<int>( i ) ) };
@@ -1064,10 +1070,10 @@ namespace OmfExplorer {
             return out;
         }
         if ( auto const* r { rec->As<Omf::OmfLibdicRecord>( ) }; r ) {
-            DecodedField groupsField { QStringLiteral( "Public Groups" ), QStringLiteral( "%1 module group(s)" ).arg( r->GetModulePublicGroups( ).size( ) ), { }, std::nullopt, { }, MakeListRootSpec( QStringLiteral( "groups" ) ) };
+            DecodedField groupsField { QStringLiteral( "Public Groups" ), TrPlural( "%n module group(s)", r->GetModulePublicGroups( ).size( ) ), { }, std::nullopt, { }, MakeListRootSpec( QStringLiteral( "groups" ) ) };
             for ( std::size_t i { }, limit { r->GetModulePublicGroups( ).size( ) }; i < limit; ++i ) {
                 auto const& grp { r->GetModulePublicGroups( )[i] };
-                DecodedField gf { QStringLiteral( "Module #%1" ).arg( i + 1u ), QStringLiteral( "%1 symbol(s)" ).arg( grp.size( ) ), { }, std::nullopt, { }, MakeListItemSpec( QStringLiteral( "groups" ), static_cast<int>( i ) ) };
+                DecodedField gf { QStringLiteral( "Module #%1" ).arg( i + 1u ), TrPlural( "%n symbol(s)", grp.size( ) ), { }, std::nullopt, { }, MakeListItemSpec( QStringLiteral( "groups" ), static_cast<int>( i ) ) };
                 for ( auto const& sym : grp ) {
                     gf.children.push_back( DecodedField { FormatSymbolForDisplay( sym, settings ), { }, { }, std::nullopt, { }, { } } );
                 }
@@ -1092,20 +1098,20 @@ namespace OmfExplorer {
             out.fields.push_back( DecodedField { QStringLiteral( "Dictionary File Offset" ), Hex32( r->GetDictionaryFileOffset( ) ), QString::number( r->GetDictionaryFileOffset( ) ), std::nullopt, { }, { } } );
             out.fields.push_back( DecodedField { QStringLiteral( "Dictionary Block Count" ), QStringLiteral( "%1 (512-byte blocks)" ).arg( r->GetDictionaryBlockCount( ) ), { }, std::nullopt, { }, { } } );
             out.fields.push_back( DecodedField { QStringLiteral( "Case-Sensitive Dict" ),    BoolStr( r->IsCaseSensitive( ) ), QStringLiteral( "Flags %1" ).arg( Hex8( r->GetFlags( ) ) ), std::nullopt, { }, MakeBoolEdit( QStringLiteral( "caseSensitive" ), r->IsCaseSensitive( ) ) } );
-            out.fields.push_back( DecodedField { QStringLiteral( "Header Padding" ),         QStringLiteral( "%1 byte(s)" ).arg( r->GetPaddingBytes( ).size( ) ), { }, std::nullopt, { }, { } } );
+            out.fields.push_back( DecodedField { QStringLiteral( "Header Padding" ),         FormatByteCount( r->GetPaddingBytes( ).size( ) ), { }, std::nullopt, { }, { } } );
             return out;
         }
         if ( auto const* r { rec->As<Omf::OmfMsLibEndRecord>( ) }; r ) {
-            out.fields.push_back( DecodedField { QStringLiteral( "Alignment Padding" ), QStringLiteral( "%1 byte(s) (+ 1 trailer byte)" ).arg( r->GetPaddingBytes( ).size( ) ), { }, std::nullopt, { }, { } } );
+            out.fields.push_back( DecodedField { QStringLiteral( "Alignment Padding" ), QStringLiteral( "%1 (+ 1 trailer byte)" ).arg( FormatByteCount( r->GetPaddingBytes( ).size( ) ) ), { }, std::nullopt, { }, { } } );
             return out;
         }
         if ( auto const* r { rec->As<Omf::OmfUnknownRecord>( ) }; r ) {
             out.fields.push_back( DecodedField { QStringLiteral( "Record Opcode" ), Hex8( static_cast<std::uint8_t>( r->GetRecordType( ) ) ), { }, std::nullopt, { }, MakeUIntEdit( FieldEditKind::UInt8, QStringLiteral( "opcode" ), static_cast<std::uint8_t>( r->GetRecordType( ) ) ) } );
-            out.fields.push_back( DecodedField { QStringLiteral( "Raw Payload" ), QStringLiteral( "%1 byte(s)" ).arg( out.payloadSize ), PrintablePreview( r->GetRawPayload( ), settings.codePage ), std::nullopt, { }, { } } );
+            out.fields.push_back( DecodedField { QStringLiteral( "Raw Payload" ), FormatByteCount( out.payloadSize ), PrintablePreview( r->GetRawPayload( ), settings.codePage ), std::nullopt, { }, { } } );
             return out;
         }
 
-        out.fields.push_back( DecodedField { QStringLiteral( "Raw Unknown Record" ), QStringLiteral( "%1 payload byte(s)" ).arg( out.payloadSize ), PrintablePreview( rec->GetRawPayload( ), settings.codePage ), std::nullopt, { }, { } } );
+        out.fields.push_back( DecodedField { QStringLiteral( "Raw Unknown Record" ), QStringLiteral( "%1 (payload)" ).arg( FormatByteCount( out.payloadSize ) ), PrintablePreview( rec->GetRawPayload( ), settings.codePage ), std::nullopt, { }, { } } );
         return out;
     }
 
@@ -1128,9 +1134,8 @@ namespace OmfExplorer {
 
         Omf::OmfModule const& module { modules[static_cast<std::size_t>( moduleIndex )] };
         out.title    = QStringLiteral( "Module: %1" ).arg( ResolveModuleDisplayName( module, static_cast<std::size_t>( moduleIndex ), settings.codePage ) );
-        out.subtitle = QStringLiteral( "%1 record(s) | Library trailing padding: %2 byte(s)" )
-            .arg( module.GetRecords( ).size( ) )
-            .arg( module.GetTrailingLibraryPadding( ).size( ) );
+        out.subtitle = QStringLiteral( "%1 | Library trailing padding: %2" )
+            .arg( TrPlural( "%n record(s)", module.GetRecords( ).size( ) ), FormatByteCount( module.GetTrailingLibraryPadding( ).size( ) ) );
 
         DecodedField segsField { QStringLiteral( "Segments" ), { }, { }, std::nullopt, { }, { } };
         DecodedField pubsField { QStringLiteral( "Public & Communal Definitions" ), { }, { }, std::nullopt, { }, { } };
@@ -1177,9 +1182,9 @@ namespace OmfExplorer {
             }
         }
 
-        segsField.value = QStringLiteral( "%1 segment(s)" ).arg( segsField.children.size( ) );
-        pubsField.value = QStringLiteral( "%1 symbol(s)" ).arg( pubsField.children.size( ) );
-        extsField.value = QStringLiteral( "%1 external(s)" ).arg( extsField.children.size( ) );
+        segsField.value = TrPlural( "%n segment(s)", segsField.children.size( ) );
+        pubsField.value = TrPlural( "%n symbol(s)",  pubsField.children.size( ) );
+        extsField.value = TrPlural( "%n external(s)", extsField.children.size( ) );
 
         out.fields.push_back( std::move( segsField ) );
         out.fields.push_back( std::move( pubsField ) );
@@ -1208,7 +1213,7 @@ namespace OmfExplorer {
         } );
         out.fields.push_back( DecodedField { QStringLiteral( "Modules" ),                  QString::number( f.GetModules( ).size( ) ),                 { }, std::nullopt, { }, { } } );
         out.fields.push_back( DecodedField { QStringLiteral( "Total Records" ),            QString::number( f.GetRecords( ).size( ) ),                 { }, std::nullopt, { }, { } } );
-        out.fields.push_back( DecodedField { QStringLiteral( "Original Size" ),            QStringLiteral( "%1 byte(s)" ).arg( document.GetOriginalBytes( ).size( ) ), { }, std::nullopt, { }, { } } );
+        out.fields.push_back( DecodedField { QStringLiteral( "Original Size" ),            FormatByteCount( document.GetOriginalBytes( ).size( ) ), { }, std::nullopt, { }, { } } );
         out.fields.push_back( DecodedField { QStringLiteral( "Checksum Warnings on Load" ), QString::number( document.GetLoadChecksumWarnings( ).size( ) ), { }, std::nullopt, { }, { } } );
 
         if ( auto const* hdr { f.GetMsLibHeader( ) }; hdr != nullptr ) {
@@ -1231,10 +1236,8 @@ namespace OmfExplorer {
         out.fileOffset  = document.ComputeMsLibDictionaryOffset( );
         out.payloadSize = dictBytes.size( );
         out.totalSize   = dictBytes.size( );
-        out.subtitle    = QStringLiteral( "Offset %1 | %2 byte(s) | %3 block(s)" )
-            .arg( Hex32( static_cast<std::uint32_t>( out.fileOffset ) ) )
-            .arg( dictBytes.size( ) )
-            .arg( dictBytes.size( ) / 512u );
+        out.subtitle    = QStringLiteral( "Offset %1 | %2 | %3" )
+            .arg( Hex32( static_cast<std::uint32_t>( out.fileOffset ) ), FormatByteCount( dictBytes.size( ) ), TrPlural( "%n block(s)", dictBytes.size( ) / 512u ) );
 
         std::map<std::uint16_t, int> pageToModule;
         if ( auto const* hdr { document.GetFile( ).GetMsLibHeader( ) }; ( hdr != nullptr ) && ( hdr->GetPageSize( ) > 0u ) ) {
@@ -1253,7 +1256,7 @@ namespace OmfExplorer {
         auto entries { Omf::OmfFile::ParseMsLibDictionary( dictBytes ) };
         std::ranges::sort( entries, []( auto const& a, auto const& b ) { return a.symbol < b.symbol; } );
 
-        DecodedField tableField { QStringLiteral( "Indexed Public Symbols" ), QStringLiteral( "%1 symbol(s)" ).arg( entries.size( ) ), { }, std::nullopt, { }, { } };
+        DecodedField tableField { QStringLiteral( "Indexed Public Symbols" ), TrPlural( "%n symbol(s)", entries.size( ) ), { }, std::nullopt, { }, { } };
         for ( auto const& e : entries ) {
             std::optional<RecordLocation> target;
             QString                       modDetail;

@@ -3,6 +3,8 @@
 #include "core/UndoCommands.h"
 #include "ui/SpecializedEditors.h"
 
+#include <algorithm>
+
 #include <QComboBox>
 #include <QFont>
 #include <QHBoxLayout>
@@ -12,9 +14,11 @@
 #include <QMessageBox>
 #include <QPalette>
 #include <QPushButton>
+#include <QShortcut>
 #include <QStyledItemDelegate>
 #include <QTabWidget>
 #include <QTreeWidget>
+#include <QTreeWidgetItemIterator>
 #include <QVBoxLayout>
 
 namespace OmfExplorer {
@@ -116,7 +120,7 @@ namespace OmfExplorer {
                     if ( spec.kind == FieldEditKind::String ) {
                         edit->setText( spec.currentValue.toString( ) );
                     } else if ( ( spec.kind == FieldEditKind::UInt8 ) || ( spec.kind == FieldEditKind::UInt16 ) || ( spec.kind == FieldEditKind::UInt32 ) ) {
-                        edit->setText( QStringLiteral( "0x%1" ).arg( spec.currentValue.toUInt( ), 0, 16 ).toUpper( ) );
+                        edit->setText( FormatHex( spec.currentValue.toUInt( ) ) );
                     }
                 }
             }
@@ -192,10 +196,22 @@ namespace OmfExplorer {
         propLayout->setSpacing( 4 );
 
         auto* const listBar { new QHBoxLayout( ) };
-        _addEntryBtn    = new QPushButton( QStringLiteral( "+ Add Entry" ), propPage );
-        _removeEntryBtn = new QPushButton( QStringLiteral( "- Remove" ),    propPage );
-        _moveUpEntryBtn = new QPushButton( QStringLiteral( "Move Up" ),     propPage );
-        _moveDnEntryBtn = new QPushButton( QStringLiteral( "Move Down" ),   propPage );
+        _addEntryBtn    = new QPushButton( QStringLiteral( "+ &Add Entry" ),    propPage );
+        _removeEntryBtn = new QPushButton( QStringLiteral( "- &Remove Entry" ), propPage );
+        _moveUpEntryBtn = new QPushButton( QStringLiteral( "Move Entry &Up" ),  propPage );
+        _moveDnEntryBtn = new QPushButton( QStringLiteral( "Move Entry &Down" ), propPage );
+
+        _addEntryBtn->setToolTip(    QStringLiteral( "Add a new entry to the selected list (Alt+A, Insert)" )      );
+        _removeEntryBtn->setToolTip( QStringLiteral( "Remove the selected list entry (Alt+R, Delete)" )            );
+        _moveUpEntryBtn->setToolTip( QStringLiteral( "Move the selected list entry up (Alt+U, Ctrl+Shift+Up)" )    );
+        _moveDnEntryBtn->setToolTip( QStringLiteral( "Move the selected list entry down (Alt+D, Ctrl+Shift+Down)" ) );
+
+        // Keep keyboard focus on the Properties tree when clicking list buttons
+        _addEntryBtn->setFocusPolicy(    Qt::NoFocus );
+        _removeEntryBtn->setFocusPolicy( Qt::NoFocus );
+        _moveUpEntryBtn->setFocusPolicy( Qt::NoFocus );
+        _moveDnEntryBtn->setFocusPolicy( Qt::NoFocus );
+
         auto* const hintLbl { new QLabel( QStringLiteral( "Double-click editable values to modify; double-click blue links to jump." ), propPage ) };
 
         listBar->addWidget( _addEntryBtn );
@@ -218,6 +234,31 @@ namespace OmfExplorer {
         _tree->header( )->setSectionResizeMode( 1, QHeaderView::Stretch );
         _tree->header( )->setSectionResizeMode( 2, QHeaderView::ResizeToContents );
         propLayout->addWidget( _tree, 1 );
+
+        // Scoped keyboard shortcuts for list entry manipulation (safe with inline editors)
+        auto* const addShortcut { new QShortcut( QKeySequence( Qt::Key_Insert ), _tree ) };
+        addShortcut->setContext( Qt::WidgetShortcut );
+        connect( addShortcut, &QShortcut::activated, this, [this]( ) {
+            if ( _addEntryBtn->isEnabled( ) ) { _OnAddListEntry( ); }
+        } );
+
+        auto* const removeShortcut { new QShortcut( QKeySequence::Delete, _tree ) };
+        removeShortcut->setContext( Qt::WidgetShortcut );
+        connect( removeShortcut, &QShortcut::activated, this, [this]( ) {
+            if ( _removeEntryBtn->isEnabled( ) ) { _OnRemoveListEntry( ); }
+        } );
+
+        auto* const moveUpShortcut { new QShortcut( QKeySequence( Qt::CTRL | Qt::SHIFT | Qt::Key_Up ), propPage ) };
+        moveUpShortcut->setContext( Qt::WidgetWithChildrenShortcut );
+        connect( moveUpShortcut, &QShortcut::activated, this, [this]( ) {
+            if ( _moveUpEntryBtn->isEnabled( ) ) { _OnMoveListEntry( -1 ); }
+        } );
+
+        auto* const moveDnShortcut { new QShortcut( QKeySequence( Qt::CTRL | Qt::SHIFT | Qt::Key_Down ), propPage ) };
+        moveDnShortcut->setContext( Qt::WidgetWithChildrenShortcut );
+        connect( moveDnShortcut, &QShortcut::activated, this, [this]( ) {
+            if ( _moveDnEntryBtn->isEnabled( ) ) { _OnMoveListEntry( 1 ); }
+        } );
 
         _tabs->addTab( propPage, QStringLiteral( "Properties" ) );
 
@@ -247,6 +288,15 @@ namespace OmfExplorer {
     }
 
     void RecordInspectorWidget::ShowDecodedRecord( DecodedRecord const& decoded, RecordLocation const& location ) {
+        bool const sameRecord { _location.IsValid( ) && ( _location == location ) };
+        if ( !sameRecord ) {
+            _pendingListKey.clear( );
+            _pendingFieldKey.clear( );
+            _pendingItemIndex  = -1;
+            _pendingSelectLast = false;
+            _restoreTreeFocus  = false;
+        }
+
         _location = location;
         _titleLabel->setText( decoded.title );
         _subtitleLabel->setText( decoded.subtitle );
@@ -256,8 +306,80 @@ namespace OmfExplorer {
         _tree->expandToDepth( 1 );
         _tree->resizeColumnToContents( 0 );
 
+        _RestorePendingSelection( );
         _UpdateListButtons( );
         _UpdateSpecializedTab( );
+    }
+
+    QTreeWidgetItem* RecordInspectorWidget::_FindListRoot( QString const& listKey ) const {
+        if ( listKey.isEmpty( ) ) {
+            return nullptr;
+        }
+        QTreeWidgetItemIterator it( _tree );
+        while ( *it != nullptr ) {
+            FieldEditSpec const spec { ( *it )->data( 0, kEditSpecRole ).value<FieldEditSpec>( ) };
+            if ( spec.isListRoot && ( spec.listKey == listKey ) ) {
+                return *it;
+            }
+            ++it;
+        }
+        return nullptr;
+    }
+
+    QTreeWidgetItem* RecordInspectorWidget::_FindFieldItem( QString const& fieldKey, int const itemIndex ) const {
+        if ( fieldKey.isEmpty( ) ) {
+            return nullptr;
+        }
+        QTreeWidgetItemIterator it( _tree );
+        while ( *it != nullptr ) {
+            FieldEditSpec const spec { ( *it )->data( 0, kEditSpecRole ).value<FieldEditSpec>( ) };
+            if ( ( spec.fieldKey == fieldKey ) && ( spec.itemIndex == itemIndex ) ) {
+                return *it;
+            }
+            ++it;
+        }
+        return nullptr;
+    }
+
+    void RecordInspectorWidget::_RestorePendingSelection( ) {
+        bool const    wantFocus  { _restoreTreeFocus  };
+        QString const listKey    { _pendingListKey    };
+        QString const fieldKey   { _pendingFieldKey   };
+        int const     itemIndex  { _pendingItemIndex  };
+        bool const    selectLast { _pendingSelectLast };
+
+        _pendingListKey.clear( );
+        _pendingFieldKey.clear( );
+        _pendingItemIndex  = -1;
+        _pendingSelectLast = false;
+        _restoreTreeFocus  = false;
+
+        QTreeWidgetItem* target { nullptr };
+        if ( !listKey.isEmpty( ) ) {
+            if ( QTreeWidgetItem* const root { _FindListRoot( listKey ) }; root != nullptr ) {
+                root->setExpanded( true );
+                int const count { root->childCount( ) };
+                if ( count > 0 ) {
+                    int const idx { selectLast ? ( count - 1 ) : std::clamp( itemIndex, 0, count - 1 ) };
+                    target = root->child( idx );
+                } else {
+                    target = root;
+                }
+            }
+        } else if ( !fieldKey.isEmpty( ) ) {
+            target = _FindFieldItem( fieldKey, itemIndex );
+        }
+
+        if ( target != nullptr ) {
+            for ( QTreeWidgetItem* p { target->parent( ) }; p != nullptr; p = p->parent( ) ) {
+                p->setExpanded( true );
+            }
+            _tree->setCurrentItem( target );
+            _tree->scrollToItem( target );
+        }
+        if ( wantFocus ) {
+            _tree->setFocus( );
+        }
     }
 
     void RecordInspectorWidget::Clear( ) {
@@ -303,34 +425,41 @@ namespace OmfExplorer {
     }
 
     void RecordInspectorWidget::_UpdateListButtons( ) {
-        bool canAdd    { false };
-        bool canRemove { false };
-        bool canMove   { false };
+        bool canAdd      { false };
+        bool canRemove   { false };
+        bool canMoveUp   { false };
+        bool canMoveDown { false };
 
         if ( _location.IsValid( ) ) {
             if ( QTreeWidgetItem const* const item { _tree->currentItem( ) }; item != nullptr ) {
                 FieldEditSpec const spec { item->data( 0, kEditSpecRole ).value<FieldEditSpec>( ) };
+                QTreeWidgetItem const* listItemNode { nullptr };
                 if ( spec.isListRoot ) {
                     canAdd = true;
                 } else if ( spec.isListItem ) {
-                    canAdd    = true;
-                    canRemove = true;
-                    canMove   = true;
+                    listItemNode = item;
                 } else if ( item->parent( ) != nullptr ) {
                     FieldEditSpec const pSpec { item->parent( )->data( 0, kEditSpecRole ).value<FieldEditSpec>( ) };
                     if ( pSpec.isListItem ) {
-                        canAdd    = true;
-                        canRemove = true;
-                        canMove   = true;
+                        listItemNode = item->parent( );
                     }
+                }
+
+                if ( listItemNode != nullptr ) {
+                    FieldEditSpec const itemSpec { listItemNode->data( 0, kEditSpecRole ).value<FieldEditSpec>( ) };
+                    int const           sibCount { ( listItemNode->parent( ) != nullptr ) ? listItemNode->parent( )->childCount( ) : 0 };
+                    canAdd      = true;
+                    canRemove   = true;
+                    canMoveUp   = ( itemSpec.itemIndex > 0 );
+                    canMoveDown = ( itemSpec.itemIndex >= 0 ) && ( ( itemSpec.itemIndex + 1 ) < sibCount );
                 }
             }
         }
 
-        _addEntryBtn->setEnabled( canAdd );
-        _removeEntryBtn->setEnabled( canRemove );
-        _moveUpEntryBtn->setEnabled( canMove );
-        _moveDnEntryBtn->setEnabled( canMove );
+        _addEntryBtn->setEnabled(    canAdd      );
+        _removeEntryBtn->setEnabled( canRemove   );
+        _moveUpEntryBtn->setEnabled( canMoveUp   );
+        _moveDnEntryBtn->setEnabled( canMoveDown );
     }
 
     void RecordInspectorWidget::_UpdateSpecializedTab( ) {
@@ -408,6 +537,10 @@ namespace OmfExplorer {
             return false;
         }
 
+        _pendingFieldKey  = spec.fieldKey;
+        _pendingItemIndex = spec.itemIndex;
+        _restoreTreeFocus = true;
+
         doc->GetUndoStack( ).Push(
             std::make_unique<ModifyRecordCommand>(
                 doc,
@@ -462,6 +595,10 @@ namespace OmfExplorer {
             return;
         }
 
+        _pendingListKey    = spec.listKey;
+        _pendingSelectLast = true;
+        _restoreTreeFocus  = true;
+
         doc->GetUndoStack( ).Push(
             std::make_unique<ModifyRecordCommand>( doc, _location, std::move( cloned ), QStringLiteral( "Add %1 entry" ).arg( spec.listKey ) )
         );
@@ -491,6 +628,11 @@ namespace OmfExplorer {
             return;
         }
 
+        _pendingListKey    = spec.listKey;
+        _pendingItemIndex  = spec.itemIndex;
+        _pendingSelectLast = false;
+        _restoreTreeFocus  = true;
+
         doc->GetUndoStack( ).Push(
             std::make_unique<ModifyRecordCommand>( doc, _location, std::move( cloned ), QStringLiteral( "Remove %1 entry" ).arg( spec.listKey ) )
         );
@@ -519,6 +661,11 @@ namespace OmfExplorer {
         if ( !RecordSchema::MoveListEntry( *cloned, spec.listKey, spec.itemIndex, targetIdx, &err ) ) {
             return;
         }
+
+        _pendingListKey    = spec.listKey;
+        _pendingItemIndex  = targetIdx;
+        _pendingSelectLast = false;
+        _restoreTreeFocus  = true;
 
         doc->GetUndoStack( ).Push(
             std::make_unique<ModifyRecordCommand>( doc, _location, std::move( cloned ), QStringLiteral( "Reorder %1 entry" ).arg( spec.listKey ) )

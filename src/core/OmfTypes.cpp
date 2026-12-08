@@ -3,12 +3,64 @@
 #include <cstddef>
 #include <cstdint>
 
+#include <algorithm>
+#include <limits>
 #include <string>
 #include <variant>
+
+#include <QCoreApplication>
+#include <QPointer>
+#include <QTranslator>
 
 namespace OmfExplorer {
 
     namespace {
+
+        class EnglishPluralTranslator final:
+            public QTranslator
+        {
+
+        public:
+
+            explicit EnglishPluralTranslator( QObject* const parent = nullptr ):
+                QTranslator { parent }
+            {
+                /*empty*/
+            }
+
+            bool isEmpty( ) const override {
+                return false;
+            }
+
+            QString translate(
+                char const* const /*context*/,
+                char const* const sourceText,
+                char const* const /*disambiguation*/ = nullptr,
+                int const         n                  = -1
+            ) const override {
+                if ( ( n < 0 ) || ( sourceText == nullptr ) ) {
+                    return { };
+                }
+                QString text { QString::fromUtf8( sourceText ) };
+                if ( !text.contains( QStringLiteral( "(s)" ) ) ) {
+                    return { };
+                }
+                text.replace( QStringLiteral( "(s)" ), ( n == 1 ) ? QString { } : QStringLiteral( "s" ) );
+                return text;
+            }
+
+        };
+
+        void InstallEnglishPluralFallbackImpl( ) {
+            static QPointer<EnglishPluralTranslator> sTranslator;
+            QCoreApplication* const app { QCoreApplication::instance( ) };
+            if ( ( app != nullptr ) && sTranslator.isNull( ) ) {
+                sTranslator = new EnglishPluralTranslator( app );
+                app->installTranslator( sTranslator );
+            }
+        }
+
+        Q_COREAPP_STARTUP_FUNCTION( InstallEnglishPluralFallbackImpl )
 
         void ExpandBlockRecursive(
             Omf::OmfLidataRecord::IteratedDataBlock const& block,
@@ -231,6 +283,37 @@ namespace OmfExplorer {
             return DecodeToQString( *rawName, cp );
         }
         return QStringLiteral( "<Module #%1>" ).arg( moduleIndex + 1u );
+    }
+
+    QString FormatHex( std::uint64_t const value, int const minDigits ) {
+        QString const digits {
+            ( minDigits > 0 )
+                ? QStringLiteral( "%1" ).arg( value, minDigits, 16, QLatin1Char( '0' ) ).toUpper( )
+                : QString::number( value, 16 ).toUpper( )
+        };
+        return QStringLiteral( "0x" ) + digits;
+    }
+
+    QString FormatHex8( std::uint8_t const value ) {
+        return FormatHex( value, 2 );
+    }
+
+    QString FormatHex16( std::uint16_t const value ) {
+        return FormatHex( value, 4 );
+    }
+
+    QString FormatHex32( std::uint32_t const value ) {
+        return FormatHex( value, 8 );
+    }
+
+    void InstallEnglishPluralFallback( ) {
+        InstallEnglishPluralFallbackImpl( );
+    }
+
+    QString FormatByteCount( std::size_t const count ) {
+        InstallEnglishPluralFallbackImpl( );
+        int const n { static_cast<int>( std::min<std::size_t>( count, static_cast<std::size_t>( std::numeric_limits<int>::max( ) ) ) ) };
+        return QCoreApplication::translate( "OmfExplorer", "%n byte(s)", nullptr, n );
     }
 
     ExpandedIteratedData ExpandIteratedBlocks(

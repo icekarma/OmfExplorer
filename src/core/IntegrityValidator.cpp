@@ -6,6 +6,8 @@
 #include <utility>
 #include <variant>
 
+#include <QCoreApplication>
+
 namespace OmfExplorer {
 
     namespace {
@@ -69,9 +71,8 @@ namespace OmfExplorer {
                     modName,
                     recLabel,
                     QStringLiteral( "CHK001" ),
-                    QStringLiteral( "Invalid checksum: stored 0x%1, expected 0x%2" )
-                        .arg( rec.GetOriginalChecksum( ), 2, 16, QLatin1Char( '0' ) ).toUpper( )
-                        .arg( rec.ComputeChecksum( ),     2, 16, QLatin1Char( '0' ) ).toUpper( )
+                    QStringLiteral( "Invalid checksum: stored %1, expected %2" )
+                        .arg( FormatHex8( rec.GetOriginalChecksum( ) ), FormatHex8( rec.ComputeChecksum( ) ) )
                 );
             }
         };
@@ -172,7 +173,10 @@ namespace OmfExplorer {
                     }
                     if ( idx.value > totalNames ) {
                         emitDiag( DiagnosticSeverity::Error, modIdx, loc, modName, recLabel, QStringLiteral( "IDX001" ),
-                            QStringLiteral( "%1 references NameIndex #%2, but module only defines %3 logical name(s)" ).arg( field ).arg( idx.value ).arg( totalNames ) );
+                            QStringLiteral( "%1 references NameIndex #%2, but module only defines %3" )
+                                .arg( field )
+                                .arg( idx.value )
+                                .arg( QCoreApplication::translate( "OmfExplorer", "%n logical name(s)", nullptr, static_cast<int>( totalNames ) ) ) );
                     } else if ( idx.value > seenNames ) {
                         emitDiag( DiagnosticSeverity::Warning, modIdx, loc, modName, recLabel, QStringLiteral( "ORD001" ),
                             QStringLiteral( "%1 forward-references NameIndex #%2 before its LNAMES record" ).arg( field ).arg( idx.value ) );
@@ -185,7 +189,10 @@ namespace OmfExplorer {
                     }
                     if ( idx.value > totalSegs ) {
                         emitDiag( DiagnosticSeverity::Error, modIdx, loc, modName, recLabel, QStringLiteral( "IDX002" ),
-                            QStringLiteral( "%1 references SegmentIndex #%2, but module only defines %3 segment(s)" ).arg( field ).arg( idx.value ).arg( totalSegs ) );
+                            QStringLiteral( "%1 references SegmentIndex #%2, but module only defines %3" )
+                                .arg( field )
+                                .arg( idx.value )
+                                .arg( QCoreApplication::translate( "OmfExplorer", "%n segment(s)", nullptr, static_cast<int>( totalSegs ) ) ) );
                     } else if ( idx.value > seenSegs ) {
                         emitDiag( DiagnosticSeverity::Warning, modIdx, loc, modName, recLabel, QStringLiteral( "ORD001" ),
                             QStringLiteral( "%1 forward-references SegmentIndex #%2 before its SEGDEF record" ).arg( field ).arg( idx.value ) );
@@ -198,7 +205,10 @@ namespace OmfExplorer {
                     }
                     if ( idx.value > totalGrps ) {
                         emitDiag( DiagnosticSeverity::Error, modIdx, loc, modName, recLabel, QStringLiteral( "IDX003" ),
-                            QStringLiteral( "%1 references GroupIndex #%2, but module only defines %3 group(s)" ).arg( field ).arg( idx.value ).arg( totalGrps ) );
+                            QStringLiteral( "%1 references GroupIndex #%2, but module only defines %3" )
+                                .arg( field )
+                                .arg( idx.value )
+                                .arg( QCoreApplication::translate( "OmfExplorer", "%n group(s)", nullptr, static_cast<int>( totalGrps ) ) ) );
                     } else if ( idx.value > seenGrps ) {
                         emitDiag( DiagnosticSeverity::Warning, modIdx, loc, modName, recLabel, QStringLiteral( "ORD001" ),
                             QStringLiteral( "%1 forward-references GroupIndex #%2 before its GRPDEF record" ).arg( field ).arg( idx.value ) );
@@ -211,7 +221,10 @@ namespace OmfExplorer {
                     }
                     if ( idx.value > totalExts ) {
                         emitDiag( DiagnosticSeverity::Error, modIdx, loc, modName, recLabel, QStringLiteral( "IDX004" ),
-                            QStringLiteral( "%1 references ExternalIndex #%2, but module only defines %3 external(s)" ).arg( field ).arg( idx.value ).arg( totalExts ) );
+                            QStringLiteral( "%1 references ExternalIndex #%2, but module only defines %3" )
+                                .arg( field )
+                                .arg( idx.value )
+                                .arg( QCoreApplication::translate( "OmfExplorer", "%n external(s)", nullptr, static_cast<int>( totalExts ) ) ) );
                     } else if ( idx.value > seenExts ) {
                         emitDiag( DiagnosticSeverity::Warning, modIdx, loc, modName, recLabel, QStringLiteral( "ORD001" ),
                             QStringLiteral( "%1 forward-references ExternalIndex #%2 before its EXTDEF/COMDEF/CEXTDEF" ).arg( field ).arg( idx.value ) );

@@ -96,6 +96,19 @@ namespace OmfExplorer {
     QString FormatSymbolForDisplay( std::string_view const rawSymbol, DisplaySettings const& settings );
     QString ResolveModuleDisplayName( Omf::OmfModule const& module, std::size_t const moduleIndex, Omf::CodePage const cp );
 
+    // Hexadecimal formatting with lowercase "0x" prefix and uppercase hex digits (e.g., "0xFEDCBA98")
+    QString FormatHex( std::uint64_t const value, int const minDigits = 0 );
+    QString FormatHex8( std::uint8_t const value );
+    QString FormatHex16( std::uint16_t const value );
+    QString FormatHex32( std::uint32_t const value );
+
+    // Qt-localized byte count ("1 byte", "0 bytes", "7 bytes", etc.)
+    QString FormatByteCount( std::size_t const count );
+
+    // Installs the lowest-priority Qt QTranslator fallback that resolves English "(s)"
+    // plural forms when no locale .qm translation catalog handles the string.
+    void InstallEnglishPluralFallback( );
+
     // Safely expands nested LIDATA / RIDATA / PIDATA blocks up to maxBytes (default 1 MiB).
     struct ExpandedIteratedData {
         std::vector<std::byte> bytes;
