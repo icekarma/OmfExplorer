@@ -77,6 +77,75 @@ namespace OmfExplorer {
             return unique.join( QStringLiteral( ", " ) );
         }
 
+        QString JoinUniqueSegments( std::vector<SymbolOccurrence> const& occs ) {
+            QStringList unique;
+            std::set<QString> seen;
+            for ( auto const& occ : occs ) {
+                if ( !occ.segmentLabel.isEmpty( ) && seen.insert( occ.segmentLabel ).second ) {
+                    unique.append( occ.segmentLabel );
+                }
+            }
+            return unique.join( QStringLiteral( ", " ) );
+        }
+
+        QString ResolveBaseSegmentLabel(
+            OmfDocument const&                 doc,
+            int const                          moduleIndex,
+            Omf::SegmentIndex const            segIdx,
+            std::optional<std::uint16_t> const baseFrame,
+            Omf::CodePage const                codePage
+        ) {
+            if ( segIdx.IsValid( ) ) {
+                if ( auto const segName { doc.ResolveSegmentName( moduleIndex, segIdx ) }; segName.has_value( ) && !segName->empty( ) ) {
+                    return DecodeToQString( *segName, codePage );
+                }
+                return QStringLiteral( "SEG#%1" ).arg( segIdx.value );
+            }
+            if ( baseFrame.has_value( ) ) {
+                return QStringLiteral( "ABS (%1)" ).arg( FormatHex16( *baseFrame ) );
+            }
+            return QStringLiteral( "ABS" );
+        }
+
+        QString ResolveComdefSegmentLabel(
+            OmfDocument const&  doc,
+            int const           moduleIndex,
+            std::uint8_t const  dataSegmentType,
+            Omf::CodePage const codePage
+        ) {
+            if ( dataSegmentType == static_cast<std::uint8_t>( Omf::OmfComdefRecord::DataSegmentType::FarComm ) ) {
+                return QStringLiteral( "FAR" );
+            }
+            if ( dataSegmentType == static_cast<std::uint8_t>( Omf::OmfComdefRecord::DataSegmentType::NearComm ) ) {
+                return QStringLiteral( "NEAR" );
+            }
+            if ( ( dataSegmentType >= 0x01u ) && ( dataSegmentType <= 0x5Fu ) ) {
+                return ResolveBaseSegmentLabel( doc, moduleIndex, Omf::SegmentIndex { dataSegmentType }, std::nullopt, codePage );
+            }
+            return FormatHex8( dataSegmentType );
+        }
+
+        QString ResolveComdatSegmentLabel(
+            OmfDocument const&         doc,
+            int const                  moduleIndex,
+            Omf::OmfComdatRecord const& comdat,
+            Omf::CodePage const        codePage
+        ) {
+            switch ( comdat.GetAllocationType( ) ) {
+                case Omf::OmfComdatRecord::AllocationType::Explicit:
+                    return ResolveBaseSegmentLabel( doc, moduleIndex, comdat.GetPublicBaseSegment( ), comdat.GetPublicBaseFrame( ), codePage );
+                case Omf::OmfComdatRecord::AllocationType::FarCode:
+                    return QStringLiteral( "FAR_CODE" );
+                case Omf::OmfComdatRecord::AllocationType::FarData:
+                    return QStringLiteral( "FAR_DATA" );
+                case Omf::OmfComdatRecord::AllocationType::Code32:
+                    return QStringLiteral( "CODE32" );
+                case Omf::OmfComdatRecord::AllocationType::Data32:
+                    return QStringLiteral( "DATA32" );
+            }
+            return { };
+        }
+
     } // anonymous namespace
 
     void WorkspaceSymbolIndex::Rebuild( OmfWorkspace const& workspace, SymbolIndexOptions const& options ) {
@@ -132,12 +201,13 @@ namespace OmfExplorer {
                         bool const isLocal { pub->IsLocal( ) };
                         if ( !options.excludeLocals || !isLocal ) {
                             QString const kind { isLocal ? QStringLiteral( "LPUBDEF" ) : QStringLiteral( "PUBDEF" ) };
+                            QString const seg  { ResolveBaseSegmentLabel( *doc, static_cast<int>( m ), pub->GetBaseSegment( ), pub->GetBaseFrame( ), settings.codePage ) };
                             for ( auto const& sym : pub->GetSymbols( ) ) {
                                 if ( !sym.name.empty( ) ) {
                                     definedInThisModule.insert( sym.name );
                                     auto& entry { ensureEntry( sym.name ) };
                                     entry.isDefined = true;
-                                    entry.definitions.push_back( SymbolOccurrence { modName, kind, loc, isLocal } );
+                                    entry.definitions.push_back( SymbolOccurrence { modName, kind, seg, loc, isLocal } );
                                 }
                             }
                         }
@@ -147,10 +217,11 @@ namespace OmfExplorer {
                         for ( auto const& sym : comdef->GetSymbols( ) ) {
                             externals.push_back( ExternalDecl { sym.name, loc, isLocal } );
                             if ( !sym.name.empty( ) && ( !options.excludeLocals || !isLocal ) ) {
+                                QString const seg { ResolveComdefSegmentLabel( *doc, static_cast<int>( m ), sym.dataSegmentType, settings.codePage ) };
                                 definedInThisModule.insert( sym.name );
                                 auto& entry { ensureEntry( sym.name ) };
                                 entry.isDefined = true;
-                                entry.definitions.push_back( SymbolOccurrence { modName, kind, loc, isLocal } );
+                                entry.definitions.push_back( SymbolOccurrence { modName, kind, seg, loc, isLocal } );
                             }
                         }
                     } else if ( auto const* comdat { rec.As<Omf::OmfComdatRecord>( ) }; comdat ) {
@@ -158,11 +229,12 @@ namespace OmfExplorer {
                         if ( !comdat->IsContinuation( ) && ( !options.excludeLocals || !isLocal ) ) {
                             if ( auto const resolved { module.ResolveName( comdat->GetPublicNameIndex( ) ) }; resolved.has_value( ) && !resolved->empty( ) ) {
                                 std::string const name { *resolved };
+                                QString const     seg  { ResolveComdatSegmentLabel( *doc, static_cast<int>( m ), *comdat, settings.codePage ) };
                                 definedInThisModule.insert( name );
                                 auto& entry { ensureEntry( name ) };
                                 entry.isDefined = true;
                                 entry.definitions.push_back(
-                                    SymbolOccurrence { modName, isLocal ? QStringLiteral( "L-COMDAT" ) : QStringLiteral( "COMDAT" ), loc, isLocal }
+                                    SymbolOccurrence { modName, isLocal ? QStringLiteral( "L-COMDAT" ) : QStringLiteral( "COMDAT" ), seg, loc, isLocal }
                                 );
                             }
                         }
@@ -172,7 +244,7 @@ namespace OmfExplorer {
                                 definedInThisModule.insert( ae.aliasName );
                                 auto& entry { ensureEntry( ae.aliasName ) };
                                 entry.isDefined = true;
-                                entry.definitions.push_back( SymbolOccurrence { modName, QStringLiteral( "ALIAS" ), loc, false } );
+                                entry.definitions.push_back( SymbolOccurrence { modName, QStringLiteral( "ALIAS" ), { }, loc, false } );
                             }
                             if ( !ae.substituteName.empty( ) ) {
                                 recordRef( ae.substituteName, loc, false );
@@ -246,7 +318,7 @@ namespace OmfExplorer {
                     }
                     auto& entry { ensureEntry( symName ) };
                     entry.references.push_back(
-                        SymbolOccurrence { modName, QStringLiteral( "REF" ), firstRefLocInModule[symName], false }
+                        SymbolOccurrence { modName, QStringLiteral( "REF" ), { }, firstRefLocInModule[symName], false }
                     );
                 }
             }
@@ -313,6 +385,7 @@ namespace OmfExplorer {
                 switch ( idx.column( ) ) {
                     case ColSymbol:       return entry->displayName;
                     case ColKind:         return JoinUniqueKinds( entry->definitions );
+                    case ColSegment:      return JoinUniqueSegments( entry->definitions );
                     case ColDefinedIn:    return JoinUniqueModules( entry->definitions );
                     case ColReferencedBy: return JoinUniqueModules( entry->references );
                     case ColRefCount:     return static_cast<int>( entry->references.size( ) );
@@ -345,6 +418,7 @@ namespace OmfExplorer {
             switch ( section ) {
                 case ColSymbol:       return QStringLiteral( "Symbol"        );
                 case ColKind:         return QStringLiteral( "Kind"          );
+                case ColSegment:      return QStringLiteral( "Segment"       );
                 case ColDefinedIn:    return QStringLiteral( "Defined In"    );
                 case ColReferencedBy: return QStringLiteral( "Referenced By" );
                 case ColRefCount:     return QStringLiteral( "Refs"          );

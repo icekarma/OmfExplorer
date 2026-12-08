@@ -89,6 +89,7 @@ namespace OmfExplorer {
     //=========================================================================
 
     std::string_view GetRecordTypeName( Omf::RecordType const type ) noexcept;
+    std::string_view GetRecordTypeExpandedName( Omf::RecordType const type ) noexcept;
     RecordCategory   GetRecordCategory( Omf::RecordType const type ) noexcept;
     QString          GetRecordCategoryName( RecordCategory const category );
 

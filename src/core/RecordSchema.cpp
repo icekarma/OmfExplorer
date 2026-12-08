@@ -515,9 +515,10 @@ namespace OmfExplorer {
             return out;
         }
 
-        Omf::RecordType const  type    { rec->GetRecordType( ) };
-        std::string_view const nameSv  { GetRecordTypeName( type ) };
-        QString const          typeStr { QString::fromLatin1( nameSv.data( ), static_cast<qsizetype>( nameSv.size( ) ) ) };
+        Omf::RecordType const  type       { rec->GetRecordType( ) };
+        std::string_view const nameSv     { GetRecordTypeName( type ) };
+        std::string_view const expandedSv { GetRecordTypeExpandedName( type ) };
+        QString const          typeStr    { QString::fromLatin1( nameSv.data( ), static_cast<qsizetype>( nameSv.size( ) ) ) };
 
         out.opcode           = static_cast<std::uint8_t>( type );
         out.fileOffset       = document.ComputeRecordOffset( location );
@@ -530,6 +531,7 @@ namespace OmfExplorer {
         out.isDirty          = rec->IsDirty( );
         out.title            = QStringLiteral( "%1 (%2)%3" )
             .arg( typeStr, Hex8( out.opcode ), rec->Is32Bit( ) ? QStringLiteral( " [32-bit]" ) : QString { } );
+        out.expandedTypeName = QString::fromLatin1( expandedSv.data( ), static_cast<qsizetype>( expandedSv.size( ) ) );
         out.subtitle         = QStringLiteral( "Offset %1 | Payload %2 | Total %3 | Checksum %4%5" )
             .arg( Hex32( static_cast<std::uint32_t>( out.fileOffset ) ) )
             .arg( FormatByteCount( out.payloadSize ) )

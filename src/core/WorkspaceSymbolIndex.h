@@ -22,6 +22,7 @@ namespace OmfExplorer {
     struct SymbolOccurrence {
         QString        moduleDisplayName;
         QString        kindLabel;
+        QString        segmentLabel;
         RecordLocation location;
         bool           isLocal { false };
     };
@@ -81,10 +82,11 @@ namespace OmfExplorer {
         {
             ColSymbol       = 0,
             ColKind         = 1,
-            ColDefinedIn    = 2,
-            ColReferencedBy = 3,
-            ColRefCount     = 4,
-            ColCount        = 5
+            ColSegment      = 2,
+            ColDefinedIn    = 3,
+            ColReferencedBy = 4,
+            ColRefCount     = 5,
+            ColCount        = 6
         };
 
         SymbolCatalogModel( Mode const mode, QObject* const parent = nullptr );

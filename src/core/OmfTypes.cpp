@@ -165,6 +165,73 @@ namespace OmfExplorer {
         return "UNKNOWN";
     }
 
+    std::string_view GetRecordTypeExpandedName( Omf::RecordType const type ) noexcept {
+        switch ( type ) {
+            case Omf::RecordType::Rheadr:      return "Relocatable Module Header Record";
+            case Omf::RecordType::Regint:      return "Register Initialization Record";
+            case Omf::RecordType::Redata:      return "Relocatable Enumerated Data Record";
+            case Omf::RecordType::Ridata:      return "Relocatable Iterated Data Record";
+            case Omf::RecordType::Ovldef:      return "Overlay Definition Record";
+            case Omf::RecordType::Endrec:      return "End Record";
+            case Omf::RecordType::Blkdef:
+            case Omf::RecordType::Blkdef32:    return "Block Definition Record";
+            case Omf::RecordType::Blkend:
+            case Omf::RecordType::Blkend32:    return "Block End Record";
+            case Omf::RecordType::Debsym:      return "Debug Symbols Record";
+            case Omf::RecordType::Theadr:      return "Translator Header Record";
+            case Omf::RecordType::Lheadr:      return "Library Module Header Record";
+            case Omf::RecordType::Pedata:      return "Physical Enumerated Data Record";
+            case Omf::RecordType::Pidata:      return "Physical Iterated Data Record";
+            case Omf::RecordType::Coment:      return "Comment Record";
+            case Omf::RecordType::Modend:
+            case Omf::RecordType::Modend32:    return "Module End Record";
+            case Omf::RecordType::Extdef:      return "External Names Definition Record";
+            case Omf::RecordType::Typdef:      return "Type Definition Record";
+            case Omf::RecordType::Pubdef:
+            case Omf::RecordType::Pubdef32:    return "Public Names Definition Record";
+            case Omf::RecordType::Locsym:
+            case Omf::RecordType::Locsym32:    return "Local Symbols Record";
+            case Omf::RecordType::Linnum:
+            case Omf::RecordType::Linnum32:    return "Line Numbers Record";
+            case Omf::RecordType::Lnames:      return "List of Names Record";
+            case Omf::RecordType::Segdef:
+            case Omf::RecordType::Segdef32:    return "Segment Definition Record";
+            case Omf::RecordType::Grpdef:      return "Group Definition Record";
+            case Omf::RecordType::Fixupp:
+            case Omf::RecordType::Fixupp32:    return "Fixup Record";
+            case Omf::RecordType::Ledata:
+            case Omf::RecordType::Ledata32:    return "Logical Enumerated Data Record";
+            case Omf::RecordType::Lidata:
+            case Omf::RecordType::Lidata32:    return "Logical Iterated Data Record";
+            case Omf::RecordType::Libhed:      return "Library Header Record";
+            case Omf::RecordType::Libnam:      return "Library Module Names Record";
+            case Omf::RecordType::Libloc:      return "Library Module Locations Record";
+            case Omf::RecordType::Libdic:      return "Library Dictionary Record";
+            case Omf::RecordType::Comdef:      return "Communal Names Definition Record";
+            case Omf::RecordType::Bakpat:
+            case Omf::RecordType::Bakpat32:    return "Backpatch Record";
+            case Omf::RecordType::Lextdef:
+            case Omf::RecordType::Lextdef32:   return "Local External Names Definition Record";
+            case Omf::RecordType::Lpubdef:
+            case Omf::RecordType::Lpubdef32:   return "Local Public Names Definition Record";
+            case Omf::RecordType::Lcomdef:     return "Local Communal Names Definition Record";
+            case Omf::RecordType::Cextdef:     return "COMDAT External Names Definition Record";
+            case Omf::RecordType::Comdat:
+            case Omf::RecordType::Comdat32:    return "Initialized Communal Data Record";
+            case Omf::RecordType::Linsym:
+            case Omf::RecordType::Linsym32:    return "Symbol Line Numbers Record";
+            case Omf::RecordType::Alias:       return "Alias Definition Record";
+            case Omf::RecordType::Nbkpat:
+            case Omf::RecordType::Nbkpat32:    return "Named Backpatch Record";
+            case Omf::RecordType::Llnames:     return "Local Logical Names Translation Record";
+            case Omf::RecordType::Vernum:      return "OMF Version Number Record";
+            case Omf::RecordType::Vendext:     return "Vendor-Specific OMF Extension Record";
+            case Omf::RecordType::MsLibHeader: return "Microsoft Library Header Record";
+            case Omf::RecordType::MsLibEnd:    return "Microsoft Library End Record";
+        }
+        return "Unknown Record";
+    }
+
     RecordCategory GetRecordCategory( Omf::RecordType const type ) noexcept {
         switch ( type ) {
             case Omf::RecordType::Theadr:

@@ -209,8 +209,8 @@ namespace OmfExplorer {
         // File menu
         QMenu* const fileMenu { menuBar( )->addMenu( QStringLiteral( "&File" ) ) };
 
-        fileMenu->addAction( QStringLiteral( "New &.OBJ Module..." ),  QKeySequence::New,                                this, &MainWindow::_OnNewObjDialog );
-        fileMenu->addAction( QStringLiteral( "New &.LIB Archive..." ), QKeySequence( Qt::CTRL | Qt::SHIFT | Qt::Key_N ), this, &MainWindow::_OnNewLibDialog );
+        fileMenu->addAction( QStringLiteral( "&New .OBJ Module..." ),  QKeySequence::New,                                this, &MainWindow::_OnNewObjDialog );
+        fileMenu->addAction( QStringLiteral( "New .L&IB Archive..." ), QKeySequence( Qt::CTRL | Qt::SHIFT | Qt::Key_N ), this, &MainWindow::_OnNewLibDialog );
         fileMenu->addSeparator( );
 
         QAction* const openAct { fileMenu->addAction( QStringLiteral( "&Open..." ), QKeySequence::Open, this, &MainWindow::_OnOpenFileDialog ) };

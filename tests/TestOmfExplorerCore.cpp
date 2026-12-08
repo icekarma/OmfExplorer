@@ -207,17 +207,35 @@ void TestOmfExplorerCore::TestSymbolCatalogCrossFileXRefs( ) {
     QCOMPARE( static_cast<int>( index.GetUnresolvedExterns( ).size( ) ), 1 );
     QCOMPARE( index.GetUnresolvedExterns( )[0].rawName, std::string( "_missing_ext" ) );
 
-    // Verify _shared_func has 1 cross-file reference from consumer.obj
+    // Verify _shared_func has 1 cross-file reference from consumer.obj and segment "_TEXT"
     bool foundShared { false };
     for ( auto const& e : index.GetDefinedSymbols( ) ) {
         if ( e.rawName == "_shared_func" ) {
             foundShared = true;
             QCOMPARE( static_cast<int>( e.definitions.size( ) ), 1 );
+            QCOMPARE( e.definitions[0].segmentLabel,             QStringLiteral( "_TEXT" ) );
             QCOMPARE( static_cast<int>( e.references.size( ) ),  1 );
             QCOMPARE( e.references[0].location.documentIndex,    1 );
         }
     }
     QVERIFY( foundShared );
+
+    // Verify SymbolCatalogModel exposes Segment right after Kind
+    OmfExplorer::SymbolCatalogModel defModel( OmfExplorer::SymbolCatalogModel::Mode::Defined );
+    defModel.SetEntries( index.GetDefinedSymbols( ) );
+    QCOMPARE( defModel.columnCount( ), 6 );
+    QCOMPARE( defModel.headerData( OmfExplorer::SymbolCatalogModel::ColKind,      Qt::Horizontal ).toString( ), QStringLiteral( "Kind"       ) );
+    QCOMPARE( defModel.headerData( OmfExplorer::SymbolCatalogModel::ColSegment,   Qt::Horizontal ).toString( ), QStringLiteral( "Segment"    ) );
+    QCOMPARE( defModel.headerData( OmfExplorer::SymbolCatalogModel::ColDefinedIn, Qt::Horizontal ).toString( ), QStringLiteral( "Defined In" ) );
+    QCOMPARE( static_cast<int>( OmfExplorer::SymbolCatalogModel::ColSegment ), static_cast<int>( OmfExplorer::SymbolCatalogModel::ColKind ) + 1 );
+    bool foundSharedRow { false };
+    for ( int row { }; row < defModel.rowCount( ); ++row ) {
+        if ( defModel.data( defModel.index( row, OmfExplorer::SymbolCatalogModel::ColSymbol ) ).toString( ) == QStringLiteral( "_shared_func" ) ) {
+            QCOMPARE( defModel.data( defModel.index( row, OmfExplorer::SymbolCatalogModel::ColSegment ) ).toString( ), QStringLiteral( "_TEXT" ) );
+            foundSharedRow = true;
+        }
+    }
+    QVERIFY( foundSharedRow );
 
     // Exclude locals removes _local_helper; showUnreferencedExterns adds _unused_ext
     opts.excludeLocals           = true;
@@ -239,6 +257,8 @@ void TestOmfExplorerCore::TestRecordSchemaAndIteratedExpansion( ) {
     OmfExplorer::RecordLocation const segLoc { 0, 0, 2, false, false };
     OmfExplorer::DecodedRecord const  segDec { OmfExplorer::RecordSchema::DecodeRecord( *doc, segLoc, settings ) };
     QVERIFY( segDec.title.contains( QStringLiteral( "SEGDEF" ) ) );
+    QCOMPARE( segDec.expandedTypeName, QStringLiteral( "Segment Definition Record" ) );
+    QCOMPARE( OmfExplorer::GetRecordTypeExpandedName( Omf::RecordType::Pubdef ), std::string_view { "Public Names Definition Record" } );
 
     bool foundNameLink { false };
     for ( auto const& field : segDec.fields ) {

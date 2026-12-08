@@ -59,6 +59,7 @@ namespace OmfExplorer {
 
     struct DecodedRecord {
         QString                   title;
+        QString                   expandedTypeName;
         QString                   subtitle;
         std::size_t               fileOffset       {       };
         std::size_t               payloadSize      {       };

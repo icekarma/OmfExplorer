@@ -304,7 +304,24 @@ namespace OmfExplorer {
         }
 
         _location = location;
-        _titleLabel->setText( decoded.title );
+        if ( !decoded.expandedTypeName.isEmpty( ) ) {
+            int const titlePt { _titleLabel->font( ).pointSize( ) };
+            _titleLabel->setTextFormat( Qt::RichText );
+            if ( titlePt > 0 ) {
+                int const detailPt { std::max( 8, titlePt - 2 ) };
+                _titleLabel->setText( QStringLiteral( "%1<span style=\"font-size: %2pt; font-weight: normal;\"> - %3</span>" )
+                    .arg( decoded.title.toHtmlEscaped( ) )
+                    .arg( detailPt )
+                    .arg( decoded.expandedTypeName.toHtmlEscaped( ) ) );
+            } else {
+                _titleLabel->setText( QStringLiteral( "%1<small style=\"font-weight: normal;\"> - %2</small>" )
+                    .arg( decoded.title.toHtmlEscaped( ) )
+                    .arg( decoded.expandedTypeName.toHtmlEscaped( ) ) );
+            }
+        } else {
+            _titleLabel->setTextFormat( Qt::PlainText );
+            _titleLabel->setText( decoded.title );
+        }
         _subtitleLabel->setText( decoded.subtitle );
 
         _tree->clear( );
@@ -390,6 +407,7 @@ namespace OmfExplorer {
 
     void RecordInspectorWidget::Clear( ) {
         _location = RecordLocation { };
+        _titleLabel->setTextFormat( Qt::PlainText );
         _titleLabel->setText( QStringLiteral( "OMF Explorer" ) );
         _subtitleLabel->setText( QStringLiteral( "Open one or more .obj or .lib files to begin inspecting and editing." ) );
         _tree->clear( );
